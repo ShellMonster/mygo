@@ -1902,6 +1902,20 @@ func spanIndex(spans []Span, i int) int {
 	return k
 }
 
+// textSpan returns the last span that styles text rather than an inline
+// object, with its object fields cleared so it can style an ellipsis.
+func textSpan(spans []Span, end int) (Span, bool) {
+	for i := len(spans) - 1; i >= 0; i-- {
+		if spans[i].ObjectWidth == 0 {
+			sp := spans[i]
+			sp.End = end
+			sp.ObjectWidth, sp.ObjectHeight, sp.ObjectDescent = 0, 0, 0
+			return sp, true
+		}
+	}
+	return Span{End: end}, false
+}
+
 // ellipsis ends text cut short, unless Params.Ellipsis gives another.
 var ellipsis = []rune{'…'}
 
@@ -1970,7 +1984,12 @@ func (s *System) ellipsize(text []rune, spans []Span, start int, p Params, width
 		// The ellipsis takes the style of the text it ends.
 		tSpans := spansIn(restSpans, 0, cut)
 		if n := len(tSpans); n > 0 && tSpans[n-1].End == cut {
-			tSpans[n-1].End += len(mark)
+			if tSpans[n-1].ObjectWidth == 0 {
+				tSpans[n-1].End += len(mark)
+			} else {
+				sp, _ := textSpan(tSpans, cut+len(mark))
+				tSpans = append(tSpans, sp)
+			}
 		}
 		for _, l := range e.shape(t, p.Style, tSpans, 0, rtl, false) {
 			for _, run := range l.runs {
@@ -2097,9 +2116,15 @@ func (s *System) ellipsizeInside(text []rune, spans []Span, start int, p Params,
 		tSpans := spansIn(restSpans, 0, cut)
 		after := spansIn(restSpans, resume, len(rest))
 		if k := len(tSpans); k > 0 && tSpans[k-1].End == cut {
-			tSpans[k-1].End = shift
+			if tSpans[k-1].ObjectWidth == 0 {
+				tSpans[k-1].End = shift
+			} else {
+				sp, _ := textSpan(tSpans, shift)
+				tSpans = append(tSpans, sp)
+			}
 		} else if len(after) > 0 && cut > 0 {
-			tSpans = append(tSpans, Span{End: shift})
+			sp, _ := textSpan(tSpans, shift)
+			tSpans = append(tSpans, sp)
 		}
 		for _, sp := range after {
 			sp.End += shift
