@@ -275,6 +275,69 @@ func TestEarlyEvents(t *testing.T) {
 	early.events = nil
 }
 
+// File URLs from the mobile host reach the app as decoded local paths, while
+// other URLs remain URL events.
+func TestOpenURLs(t *testing.T) {
+	_, h, a := startBackendApp(t)
+	h.onUI(func() {
+		deliver(encodeEvent(func(w *wire.Writer) {
+			w.Uvarint(wire.EventOpenURLs)
+			w.Strings([]string{
+				"file:///var/mobile/My%20Song%20%E6%AD%8C.flac",
+				"file://localhost/var/mobile/a%20b.txt",
+				"myapp://open?x=1",
+			})
+		}), true)
+	})
+	wait.Until(t, "the open URL events", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.urls) == 1 && len(a.files) == 2
+	})
+	a.mu.Lock()
+	urls, files := slices.Clone(a.urls), slices.Clone(a.files)
+	a.mu.Unlock()
+	if !slices.Equal(urls, []string{"myapp://open?x=1"}) {
+		t.Errorf("URLs = %q, want [myapp://open?x=1]", urls)
+	}
+	if !slices.Equal(files, []string{"/var/mobile/My Song 歌.flac", "/var/mobile/a b.txt"}) {
+		t.Errorf("files = %q, want decoded local paths", files)
+	}
+}
+
+// Non-local and malformed file URLs stay URL events, and URL metadata is not
+// included in paths delivered to the file handler.
+func TestOpenURLsFileURLValidation(t *testing.T) {
+	_, h, a := startBackendApp(t)
+	h.onUI(func() {
+		deliver(encodeEvent(func(w *wire.Writer) {
+			w.Uvarint(wire.EventOpenURLs)
+			w.Strings([]string{
+				"file:///var/mobile/with%20metadata.flac?download=1#part",
+				"file://server/var/mobile/remote.txt",
+				"file://localhost/var/mobile/bad%zz.txt",
+			})
+		}), true)
+	})
+	wait.Until(t, "the validated file URL events", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.urls) == 2 && len(a.files) == 1
+	})
+	a.mu.Lock()
+	urls, files := slices.Clone(a.urls), slices.Clone(a.files)
+	a.mu.Unlock()
+	if !slices.Equal(urls, []string{
+		"file://server/var/mobile/remote.txt",
+		"file://localhost/var/mobile/bad%zz.txt",
+	}) {
+		t.Errorf("URLs = %q, want non-local or malformed file URLs", urls)
+	}
+	if !slices.Equal(files, []string{"/var/mobile/with metadata.flac"}) {
+		t.Errorf("files = %q, want query and fragment stripped", files)
+	}
+}
+
 // A plugin's method answers through its request, or with its error.
 func TestPluginCall(t *testing.T) {
 	b, h := startBackend(t)
