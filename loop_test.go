@@ -38,3 +38,15 @@ func TestLoopInsideQueuedFunction(t *testing.T) {
 		t.Fatal("the function queued behind one running a loop did not run")
 	}
 }
+
+// TestRunOnMainNilOnMain checks that a nil callback is ignored on the main
+// thread.
+func TestRunOnMainNilOnMain(t *testing.T) {
+	onMain(func() { RunOnMain(nil) })
+}
+
+// TestRunOnMainNilOffMain checks that a nil callback is ignored off the main
+// thread without queueing a panicking function.
+func TestRunOnMainNilOffMain(t *testing.T) {
+	RunOnMain(nil)
+}

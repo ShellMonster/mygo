@@ -84,16 +84,29 @@ func isMainThread() bool { return backend().IsMainThread() }
 // or to read and change the state a window's Content shows without
 // the redraw that Window.Update makes.
 // It runs fn right away when called on the main thread, and drops it after
-// the application has quit.
-func RunOnMain(fn func()) { onMain(fn) }
+// the application has quit. A nil fn is ignored.
+func RunOnMain(fn func()) {
+	if fn == nil {
+		return
+	}
+	onMain(fn)
+}
 
 // postMain runs fn asynchronously on the main thread.
-func postMain(fn func()) bool { return loop.post(fn) }
+func postMain(fn func()) bool {
+	if fn == nil {
+		return true
+	}
+	return loop.post(fn)
+}
 
 // onMain runs fn on the main thread and waits for it to return. It runs fn
 // directly when called on the main thread. After the event loop has shut
 // down fn is dropped.
 func onMain(fn func()) {
+	if fn == nil {
+		return
+	}
 	if isMainThread() {
 		fn()
 		return

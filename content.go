@@ -189,6 +189,10 @@ func (w *Window) Invalidate() {
 //		}
 //	})
 func (w *Window) Update(fn func()) {
+	if fn == nil {
+		w.Invalidate()
+		return
+	}
 	postMain(func() {
 		fn()
 		w.contentChanged()

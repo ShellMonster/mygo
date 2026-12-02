@@ -282,6 +282,19 @@ func TestContentInvalidateAndUpdate(t *testing.T) {
 	}
 }
 
+// TestContentUpdateNilInvalidates checks that a nil update still schedules a
+// redraw without running a callback.
+func TestContentUpdateNilInvalidates(t *testing.T) {
+	w, _, s := contentWindow(t, func(c *ui.Context) {})
+	before := s.Frames()
+	w.Update(nil)
+	onMain(func() {})
+	onMain(func() { s.Frame() })
+	if s.Frames() != before+1 {
+		t.Errorf("Update(nil) drew %d frames", s.Frames()-before)
+	}
+}
+
 // TestContentTitleBar checks that native UI gets the room the window
 // controls of a hidden title bar take, and a frame when it changes.
 func TestContentTitleBar(t *testing.T) {
