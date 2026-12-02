@@ -64,6 +64,9 @@ func TestTimelineScrubbingWhilePlaying(t *testing.T) {
 	target := slider.Bounds.X + slider.Bounds.W*0.75
 	tt.Press(start, y)
 	tt.Move(target, y)
+	// Frames keep coming while the pointer holds still: the playhead must
+	// not take the scrubber back.
+	tt.Advance(100 * time.Millisecond)
 
 	if !s.held {
 		t.Fatal("scrubbing the timeline did not mark the slider held")
