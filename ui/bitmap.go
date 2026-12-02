@@ -139,6 +139,12 @@ func DecodeBitmap(data []byte) (*Bitmap, error) {
 // doesn't keep data, so that its bitmap holds only its pixels, and
 // ReleasePixels leaves them.
 func DecodeBitmapScaled(data []byte, maxSide int) (*Bitmap, error) {
+	if s, handled, err := decodeBitmapScaledPNG(data, maxSide); handled {
+		if err != nil {
+			return nil, err
+		}
+		return &Bitmap{img: s, w: s.W, h: s.H}, nil
+	}
 	s, err := decodeImage(data)
 	if err != nil {
 		return nil, err
