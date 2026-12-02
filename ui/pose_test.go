@@ -50,6 +50,41 @@ func TestPoseMovesInFramesThatOnlyPaint(t *testing.T) {
 	}
 }
 
+// A pose settling in a paint-only frame rebuilds the view so Transitioning reports false.
+func TestPoseSettlesTransitioningInFramesThatOnlyPaint(t *testing.T) {
+	moved := false
+	transitioning := false
+	tt := newRepaintTester(func(c *context) {
+		p := Pose{}
+		if moved {
+			p = Pose{X: 100}
+		}
+		card := coreBox(c).Size(40, 40).AnimatePose(p, Animation{Duration: 100 * time.Millisecond, Ease: Linear})
+		transitioning = card.Transitioning()
+	})
+	moved = true
+	tt.rt.requestFrame()
+	if built, more := tt.frame(0); !built || !more {
+		t.Fatalf("the change: built %v, more %v", built, more)
+	}
+	tt.rt.requestFrame()
+	if built, more := tt.frame(0); !built || !more {
+		t.Fatalf("the moving build: built %v, more %v", built, more)
+	}
+	if !transitioning {
+		t.Fatal("the moving pose did not report Transitioning")
+	}
+	if built, more := tt.frame(100 * time.Millisecond); built || !more {
+		t.Fatalf("the settling frame: built %v, more %v", built, more)
+	}
+	if built, _ := tt.frame(0); !built {
+		t.Fatal("the settling frame did not rebuild the view")
+	}
+	if transitioning {
+		t.Fatal("the settled pose still reports Transitioning")
+	}
+}
+
 func TestPoseWithoutMotion(t *testing.T) {
 	lifted := false
 	var card *node

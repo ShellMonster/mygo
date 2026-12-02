@@ -119,6 +119,7 @@ func (rt *engine) samplePose(e *node) {
 // for frames that paint while they move.
 func (rt *engine) showPose(e *node, r *poseRec) {
 	now := rt.c.now
+	moving := r.moving()
 	var v [7]float32
 	for i := range r.ch {
 		// A channel at rest stays where it is until headFor moves it on,
@@ -127,6 +128,11 @@ func (rt *engine) showPose(e *node, r *poseRec) {
 			ch.advance(now)
 		}
 		v[i] = float32(r.ch[i].value)
+	}
+	if moving && !r.moving() {
+		// It came to rest in a frame that only paints: the view
+		// builds again, to see it there (Transitioning).
+		rt.animating = true
 	}
 	// Percent of its size, as it is now.
 	v[0] += v[5] / 100 * e.w
