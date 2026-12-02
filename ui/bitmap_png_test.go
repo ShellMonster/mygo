@@ -8,7 +8,9 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math/rand/v2"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -179,69 +181,226 @@ func TestStreamPNGFiltersAndMultipleIDAT(t *testing.T) {
 	}
 }
 
-func TestStreamPNGRejectsCorruptData(t *testing.T) {
+// matchesFullDecode checks that DecodeBitmapScaled decodes data as
+// shrinkImage(decodeImage(data)) does, failing where it fails, and
+// reports whether the row-by-row decoder took it.
+func matchesFullDecode(t *testing.T, data []byte, maxSide int) (streamed bool) {
+	t.Helper()
+	_, streamed = decodeBitmapScaledPNG(data, maxSide)
+	got, err := DecodeBitmapScaled(data, maxSide)
+	full, fullErr := decodeImage(data)
+	if (err == nil) != (fullErr == nil) {
+		t.Fatalf("DecodeBitmapScaled: %v, image/png: %v", err, fullErr)
+	}
+	if err != nil {
+		return streamed
+	}
+	want := shrinkImage(full, maxSide)
+	if got.w != want.W || got.h != want.H || !slices.Equal(got.img.Pix, want.Pix) {
+		t.Fatalf("pixels differ (row by row: %v)", streamed)
+	}
+	return streamed
+}
+
+func TestStreamPNGMalformed(t *testing.T) {
 	data := encodePNG(t, image.NewNRGBA(image.Rect(0, 0, 20, 20)))
-	for name, corrupt := range map[string][]byte{
+	if !matchesFullDecode(t, data, 5) {
+		t.Fatal("a plain PNG wasn't decoded row by row")
+	}
+	// What image/png rejects fails, and what it takes though it is
+	// malformed (trailing IDAT data, an unknown critical chunk) decodes as
+	// it decodes: the row-by-row decoder leaves both to it.
+	for name, data := range map[string][]byte{
 		"crc": func() []byte {
 			out := slices.Clone(data)
 			out[len(out)-1] ^= 1
 			return out
 		}(),
 		"truncated": data[:len(data)-3],
+		"trailing IDAT data": mutatePNGChunk(data, "IDAT", func(payload []byte) []byte {
+			return append(slices.Clone(payload), 0xde, 0xad, 0xbe, 0xef)
+		}),
+		"PLTE after tRNS": reorderPNGChunks(rawColorPNG(8, 2, []byte{0, 255, 0, 0, 0, 255, 0}, []byte{1, 2, 3}, []byte{0, 0, 0, 0, 0, 0}),
+			"IHDR", "tRNS", "PLTE", "IDAT", "IEND"),
+		"unknown critical chunk": insertPNGChunkAfterIHDR(data, pngChunk("ABCD", []byte("payload"))),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := DecodeBitmapScaled(corrupt, 5); err == nil {
-				t.Fatal("accepted corrupt PNG")
+			if matchesFullDecode(t, data, 1) {
+				t.Fatal("decoded row by row")
 			}
 		})
 	}
-}
-
-func TestStreamPNGRejectsTrailingIDATData(t *testing.T) {
-	data := mutatePNGChunk(encodePNG(t, image.NewNRGBA(image.Rect(0, 0, 20, 20))), "IDAT", func(payload []byte) []byte {
-		return append(slices.Clone(payload), 0xde, 0xad, 0xbe, 0xef)
+	t.Run("unknown ancillary chunk", func(t *testing.T) {
+		if !matchesFullDecode(t, insertPNGChunkAfterIHDR(data, pngChunk("abcd", []byte("payload"))), 5) {
+			t.Fatal("not decoded row by row")
+		}
 	})
-	if _, err := DecodeBitmapScaled(data, 5); err == nil {
-		t.Fatal("accepted trailing IDAT data")
+}
+
+// TestStreamPNGPaletteOutOfRange checks indices past the palette, which
+// image/png reads as opaque black, as libpng does, and tRNS entries past it.
+func TestStreamPNGPaletteOutOfRange(t *testing.T) {
+	raw := []byte{0, 0, 1, 2, 7, 200, 1}
+	for _, trns := range [][]byte{nil, {10, 20}, {10, 20, 30, 40, 50}} {
+		data := rawColorPNG(8, 3, raw, []byte{255, 0, 0, 0, 255, 0}, trns)
+		if !matchesFullDecode(t, data, 2) {
+			t.Fatalf("tRNS %v: not decoded row by row", trns)
+		}
 	}
 }
 
-func TestStreamPNGRejectsPLTEAfterTRNS(t *testing.T) {
-	data := rawColorPNG(8, 2, []byte{0, 255, 0, 0, 0, 255, 0}, []byte{1, 2, 3}, []byte{0, 0, 0, 0, 0, 0})
-	data = reorderPNGChunks(data, "IHDR", "tRNS", "PLTE", "IDAT", "IEND")
-
-	if _, err := png.Decode(bytes.NewReader(data)); err == nil {
-		t.Fatal("image/png accepted PLTE after tRNS")
-	}
-	if _, err := DecodeBitmapScaled(data, 1); err == nil {
-		t.Fatal("DecodeBitmapScaled accepted PLTE after tRNS")
-	}
-}
-
-func TestStreamPNGChunkHandling(t *testing.T) {
-	base := encodePNG(t, image.NewNRGBA(image.Rect(0, 0, 20, 20)))
-	for _, tc := range []struct {
-		name    string
-		chunk   string
-		wantErr bool
-	}{
-		{name: "unknown critical", chunk: "ABCD", wantErr: true},
-		{name: "unknown ancillary", chunk: "abcd"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			data := insertPNGChunkAfterIHDR(base, pngChunk(tc.chunk, []byte("payload")))
-			_, err := DecodeBitmapScaled(data, 5)
-			if tc.wantErr {
-				if err == nil {
-					t.Fatal("accepted unknown critical chunk")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("rejected unknown ancillary chunk: %v", err)
+// TestStreamPNGMatchesImagePNG checks the row-by-row decoder against
+// image/png on random PNGs, malformed ones too.
+func TestStreamPNGMatchesImagePNG(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	streamed := 0
+	for i := range 3000 {
+		data, maxSide := randomPNG(r)
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			if matchesFullDecode(t, data, maxSide) {
+				streamed++
 			}
 		})
 	}
+	if streamed < 1500 {
+		t.Fatalf("only %d of 3000 decoded row by row", streamed)
+	}
+}
+
+// randomPNG makes a PNG of any color type and depth, filters and
+// palette, some of them malformed in ways image/png takes or rejects:
+// short or long pixel data, palette indices past the palette, chunks out
+// of order or unknown, a flipped byte.
+func randomPNG(r *rand.Rand) ([]byte, int) {
+	types := []byte{0, 2, 3, 4, 6}
+	ct := types[r.IntN(len(types))]
+	depth := byte(8)
+	if ct != 3 && r.IntN(2) == 0 {
+		depth = 16
+	}
+	if r.IntN(20) == 0 {
+		depth = []byte{1, 2, 4}[r.IntN(3)]
+		if ct != 0 && ct != 3 {
+			ct = 0
+		}
+	}
+	w, h := 1+r.IntN(40), 1+r.IntN(40)
+	ch := map[byte]int{0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[ct]
+	rowBytes := (w*ch*int(depth) + 7) / 8
+	var raw []byte
+	npal := 1 + r.IntN(256)
+	if depth < 8 && ct == 3 {
+		npal = 1 + r.IntN(1<<depth)
+	}
+	for y := 0; y < h; y++ {
+		f := byte(r.IntN(5))
+		if r.IntN(400) == 0 {
+			f = 5
+		}
+		raw = append(raw, f)
+		for i := 0; i < rowBytes; i++ {
+			v := byte(r.IntN(256))
+			if ct == 3 && f == 0 && r.IntN(3) > 0 {
+				v = byte(r.IntN(npal))
+			}
+			if r.IntN(4) == 0 {
+				v = 0
+			}
+			raw = append(raw, v)
+		}
+	}
+	switch r.IntN(30) {
+	case 0:
+		raw = raw[:len(raw)-1-r.IntN(len(raw)-1)]
+	case 1:
+		raw = append(raw, 1, 2, 3)
+	}
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	zw.Write(raw)
+	zw.Close()
+	idat := z.Bytes()
+	if r.IntN(40) == 0 {
+		idat = append(idat, 9, 9)
+	}
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr, uint32(w))
+	binary.BigEndian.PutUint32(ihdr[4:], uint32(h))
+	ihdr[8], ihdr[9] = depth, ct
+	if r.IntN(30) == 0 {
+		ihdr[12] = 1
+	}
+	var chunks [][]byte
+	chunks = append(chunks, pngChunk("IHDR", ihdr))
+	if r.IntN(5) == 0 {
+		chunks = append(chunks, pngChunk("teXt", []byte("a\x00b")))
+	}
+	if ct == 3 || (ct == 2 || ct == 6) && r.IntN(4) == 0 {
+		pal := make([]byte, 3*npal)
+		for i := range pal {
+			pal[i] = byte(r.IntN(256))
+		}
+		chunks = append(chunks, pngChunk("PLTE", pal))
+	}
+	if r.IntN(2) == 0 {
+		switch ct {
+		case 0:
+			t := []byte{0, byte(r.IntN(4))}
+			if depth == 16 {
+				t[0] = byte(r.IntN(2))
+			}
+			chunks = append(chunks, pngChunk("tRNS", t))
+		case 2:
+			t := make([]byte, 6)
+			if depth == 16 {
+				t[0] = byte(r.IntN(2))
+			}
+			chunks = append(chunks, pngChunk("tRNS", t))
+		case 3:
+			n := 1 + r.IntN(npal)
+			if r.IntN(20) == 0 {
+				n = npal + 1
+			}
+			t := make([]byte, n)
+			for i := range t {
+				t[i] = byte(r.IntN(256))
+			}
+			chunks = append(chunks, pngChunk("tRNS", t))
+		case 4, 6:
+			if r.IntN(10) == 0 {
+				chunks = append(chunks, pngChunk("tRNS", []byte{0, 0}))
+			}
+		}
+	}
+	n := 1 + r.IntN(3)
+	for i := 0; i < n; i++ {
+		a, b := len(idat)*i/n, len(idat)*(i+1)/n
+		chunks = append(chunks, pngChunk("IDAT", idat[a:b]))
+		if i < n-1 && r.IntN(30) == 0 {
+			chunks = append(chunks, pngChunk("zzZz", nil))
+		}
+	}
+	if r.IntN(10) == 0 {
+		chunks = append(chunks, pngChunk("tEXt", []byte("x\x00y")))
+	}
+	if r.IntN(20) == 0 {
+		chunks = append(chunks, pngChunk("ABCD", []byte("x")))
+	}
+	if r.IntN(40) == 0 {
+		i := 1 + r.IntN(len(chunks)-1)
+		j := 1 + r.IntN(len(chunks)-1)
+		chunks[i], chunks[j] = chunks[j], chunks[i]
+	}
+	chunks = append(chunks, pngChunk("IEND", nil))
+	out := slices.Clone(pngSignature)
+	for _, c := range chunks {
+		out = append(out, c...)
+	}
+	if r.IntN(50) == 0 {
+		out[8+r.IntN(len(out)-8)] ^= byte(1 + r.IntN(255))
+	}
+	maxSide := 1 + r.IntN(max(w, h)+1)
+	return out, maxSide
 }
 
 func TestStreamPNGAllocations(t *testing.T) {
@@ -401,4 +560,16 @@ func reorderPNGChunks(data []byte, order ...string) []byte {
 		out = append(out, chunks[kind]...)
 	}
 	return out
+}
+
+func paethPNG(a, b, c byte) byte {
+	p := int(a) + int(b) - int(c)
+	pa, pb, pc := absPNG(p-int(a)), absPNG(p-int(b)), absPNG(p-int(c))
+	if pa <= pb && pa <= pc {
+		return a
+	}
+	if pb <= pc {
+		return b
+	}
+	return c
 }
