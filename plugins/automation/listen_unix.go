@@ -10,8 +10,7 @@ import (
 
 // listenPrivate makes the socket readable and writable by the user alone,
 // from the start: with the umask that leaves the others out while the
-// socket is made, which runs in init, before goroutines of the app make
-// files, and with its mode after.
+// socket is made, and with its mode after.
 func listenPrivate(path string) (net.Listener, error) {
 	old := syscall.Umask(0o177)
 	l, err := net.Listen("unix", path)
