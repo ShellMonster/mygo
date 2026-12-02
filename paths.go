@@ -150,12 +150,17 @@ func goBuildTemp(dir string) bool {
 }
 
 // userDir resolves the user's standard folders, honoring the XDG user dirs
-// configuration on Linux.
+// configuration on Linux and Known Folders on Windows.
 func userDir(home string, name PathName) string {
 	folder := map[PathName]string{
 		PathDesktop: "Desktop", PathDocuments: "Documents", PathDownloads: "Downloads",
 		PathMusic: "Music", PathPictures: "Pictures", PathVideos: "Videos",
 	}[name]
+	if runtime.GOOS == "windows" {
+		if path := knownFolderLookup(name); path != "" {
+			return path
+		}
+	}
 	if runtime.GOOS == "darwin" && name == PathVideos {
 		folder = "Movies"
 	}
