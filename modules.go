@@ -19,6 +19,7 @@ import (
 
 	"github.com/egoist/mygo/internal/accelerator"
 	"github.com/egoist/mygo/internal/platform"
+	"github.com/egoist/mygo/internal/surface"
 	"github.com/egoist/mygo/transfer"
 )
 
@@ -905,11 +906,15 @@ type TrayOptions struct {
 
 // Tray is an icon in the menu bar (macOS) or notification area.
 type Tray struct {
-	native       platform.Tray
-	menu         *Menu
-	onClick      listeners[func()]
-	onRight      listeners[func()]
-	onAppearance listeners[func()]
+	native               platform.Tray
+	menu                 *Menu
+	id                   string
+	title                string
+	toolTip              string
+	removeFromAutomation func()
+	onClick              listeners[func()]
+	onRight              listeners[func()]
+	onAppearance         listeners[func()]
 }
 
 type trayHandler struct{ t *Tray }
@@ -926,7 +931,7 @@ func NewTray(opts TrayOptions) (*Tray, error) {
 	} else if !App.IsReady() {
 		panic("mygo: NewTray called before the application is ready; create trays in App.WhenReady")
 	}
-	t := &Tray{menu: opts.Menu}
+	t := &Tray{id: opts.ID, title: opts.Title, toolTip: opts.ToolTip, menu: opts.Menu}
 	var err error
 	onMain(func() {
 		t.native, err = backend().NewTray(opts.ID, trayHandler{t})
@@ -955,6 +960,32 @@ func NewTray(opts TrayOptions) (*Tray, error) {
 		}
 		if opts.Menu != nil {
 			t.native.SetMenu(opts.Menu.snapshot())
+		}
+		if surface.TrayAutomate != nil {
+			tr := surface.TrayAutomation{
+				ID:      func() string { return t.id },
+				Title:   func() string { return t.title },
+				ToolTip: func() string { return t.toolTip },
+				Menu: func() *platform.Menu {
+					if t.menu == nil {
+						return nil
+					}
+					return t.menu.snapshot()
+				},
+				HasClick: func() bool { return t.onClick.len() > 0 },
+				Click: func() error {
+					if t.native == nil {
+						return errors.New("the tray is closed")
+					}
+					if t.onClick.len() == 0 {
+						return errors.New("the tray has no click handler")
+					}
+					fire(&t.onClick)
+					return nil
+				},
+				Invoke: func(id int) error { return t.invokeMenuItem(id) },
+			}
+			t.removeFromAutomation = surface.TrayAutomate(tr)
 		}
 	})
 	if err != nil {
@@ -988,23 +1019,33 @@ func (t *Tray) SetIcon(png []byte, template bool) error {
 // digit, rather than ordinary spaces. Letters and punctuation keep their
 // own widths, so text that changes them changes the item's width, unless
 // the tray was made with TrayOptions.MonospacedTitle.
-func (t *Tray) SetTitle(title string) { t.do(func(n platform.Tray) { n.SetTitle(title) }) }
+func (t *Tray) SetTitle(title string) {
+	t.do(func(n platform.Tray) {
+		t.title = title
+		n.SetTitle(title)
+	})
+}
 
 // SetToolTip sets the hover text.
-func (t *Tray) SetToolTip(tip string) { t.do(func(n platform.Tray) { n.SetToolTip(tip) }) }
+func (t *Tray) SetToolTip(tip string) {
+	t.do(func(n platform.Tray) {
+		t.toolTip = tip
+		n.SetToolTip(tip)
+	})
+}
 
 // SetMenu sets the menu shown when the icon is clicked; nil removes it so
 // clicks reach OnClick.
 func (t *Tray) SetMenu(m *Menu) {
-	t.menu = m
-	snap := m.snapshot()
-	t.do(func(n platform.Tray) { n.SetMenu(snap) })
+	t.do(func(n platform.Tray) {
+		t.menu = m
+		n.SetMenu(m.snapshot())
+	})
 }
 
 // PopUpMenu shows the tray menu programmatically.
 func (t *Tray) PopUpMenu() {
-	snap := t.menu.snapshot()
-	t.do(func(n platform.Tray) { n.PopUpMenu(snap) })
+	t.do(func(n platform.Tray) { n.PopUpMenu(t.menu.snapshot()) })
 }
 
 // Bounds returns the position of the icon on screen. macOS shows a menu bar
@@ -1030,10 +1071,50 @@ func (t *Tray) Bounds() Rectangle {
 func (t *Tray) Destroy() {
 	onMain(func() {
 		if t.native != nil {
+			if t.removeFromAutomation != nil {
+				t.removeFromAutomation()
+				t.removeFromAutomation = nil
+			}
 			t.native.Destroy()
 			t.native = nil
 		}
 	})
+}
+
+func (t *Tray) invokeMenuItem(id int) error {
+	if t.native == nil {
+		return errors.New("the tray is closed")
+	}
+	m := t.menu.snapshot()
+	var item *platform.MenuItem
+	var find func(*platform.Menu)
+	find = func(menu *platform.Menu) {
+		if menu == nil || item != nil {
+			return
+		}
+		for _, it := range menu.Items {
+			if it.ID == id {
+				item = it
+				return
+			}
+			find(it.Submenu)
+		}
+	}
+	find(m)
+	if item == nil {
+		return fmt.Errorf("the tray has no menu item %d", id)
+	}
+	if !item.Enabled {
+		return errors.New("the tray menu item is disabled")
+	}
+	if item.Type == platform.MenuItemSeparator {
+		return errors.New("the tray menu item is a separator")
+	}
+	if item.Type == platform.MenuItemSubmenu || item.Submenu != nil {
+		return errors.New("the tray menu item is a submenu")
+	}
+	menuItemClicked(id, nil)
+	return nil
 }
 
 // OnClick is called when the icon is clicked and it has no menu. On Linux
