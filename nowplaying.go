@@ -348,14 +348,16 @@ func (n *NowPlayingModule) command(cmd platform.MediaCommand, position time.Dura
 		n.mu.Unlock()
 		return
 	}
-	c := MediaCommand(cmd)
+	requested := MediaCommand(cmd)
+	c := requested
 	if cmd == platform.MediaTogglePlayPause {
 		c = MediaPlay
 		if n.info.State == PlaybackPlaying {
 			c = MediaPause
 		}
 	}
-	if c&n.commandsLocked() == 0 {
+	offered := n.commandsLocked()
+	if c&offered == 0 && requested&offered == 0 {
 		n.mu.Unlock()
 		return
 	}

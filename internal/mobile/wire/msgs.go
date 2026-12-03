@@ -93,6 +93,8 @@ const (
 	CallRegisterFont           = 87
 	CallSetFrameRate           = 88
 	CallSetTabTitle            = 89
+	CallSetNowPlaying          = 90
+	CallClearNowPlaying        = 91
 )
 
 // Numbers of events.
@@ -159,6 +161,7 @@ const (
 	EventTextInputEnded      = 60
 	EventAccessibilityTree   = 61
 	EventAccessibilityAction = 62
+	EventMediaCommand        = 63
 )
 
 // AppInfo is the app's bundle and the system's settings, asked once at start.
@@ -1839,6 +1842,48 @@ func (m *SetTabTitle) Encode(w *Writer) {
 // Wait reports whether the caller waits for the host to run it.
 func (*SetTabTitle) Wait() bool { return false }
 
+// SetNowPlaying is the media shown in the system's controls.
+type SetNowPlaying struct {
+	Title      string
+	Artist     string
+	Artists    []string
+	Album      string
+	Artwork    []byte
+	DurationMs int
+	PositionMs int
+	Rate       float64
+	State      string
+	Commands   int
+}
+
+func (m *SetNowPlaying) Encode(w *Writer) {
+	w.Uvarint(CallSetNowPlaying)
+	w.String(m.Title)
+	w.String(m.Artist)
+	w.Strings(m.Artists)
+	w.String(m.Album)
+	w.Bytes(m.Artwork)
+	w.Int(m.DurationMs)
+	w.Int(m.PositionMs)
+	w.Float(m.Rate)
+	w.String(m.State)
+	w.Int(m.Commands)
+}
+
+// Wait reports whether the caller waits for the host to run it.
+func (*SetNowPlaying) Wait() bool { return false }
+
+// ClearNowPlaying is removes the media from the system's controls.
+type ClearNowPlaying struct {
+}
+
+func (m *ClearNowPlaying) Encode(w *Writer) {
+	w.Uvarint(CallClearNowPlaying)
+}
+
+// Wait reports whether the caller waits for the host to run it.
+func (*ClearNowPlaying) Wait() bool { return false }
+
 // ReadyEvent is the app finished launching.
 type ReadyEvent struct {
 }
@@ -2746,6 +2791,17 @@ type AccessibilityActionReply struct {
 
 func (m *AccessibilityActionReply) Encode(w *Writer) {
 	w.Bool(m.Handled)
+}
+
+// MediaCommandEvent is a command from the system's media controls; PositionMs is used for seeking.
+type MediaCommandEvent struct {
+	Command    int
+	PositionMs int
+}
+
+func (m *MediaCommandEvent) Decode(r *Reader) {
+	m.Command = r.Int()
+	m.PositionMs = r.Int()
 }
 
 // EventWaits reports whether the host waits for the reply of event op.

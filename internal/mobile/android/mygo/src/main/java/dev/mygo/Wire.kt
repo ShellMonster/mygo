@@ -1295,6 +1295,32 @@ class SetTabTitleCall(
     }
 }
 
+class SetNowPlayingCall(
+    @JvmField var title: String = "",
+    @JvmField var artist: String = "",
+    @JvmField var artists: List<String> = emptyList(),
+    @JvmField var album: String = "",
+    @JvmField var artwork: ByteArray = ByteArray(0),
+    @JvmField var durationMs: Long = 0L,
+    @JvmField var positionMs: Long = 0L,
+    @JvmField var rate: Double = 0.0,
+    @JvmField var state: String = "",
+    @JvmField var commands: Long = 0L,
+) {
+    constructor(r: WireReader) : this() {
+        title = r.string()
+        artist = r.string()
+        artists = r.strings()
+        album = r.string()
+        artwork = r.bytes()
+        durationMs = r.int()
+        positionMs = r.int()
+        rate = r.float()
+        state = r.string()
+        commands = r.int()
+    }
+}
+
 /** The calls Go makes of the host, on the UI thread. */
 interface HostCalls {
     /** the app's bundle and the system's settings, asked once at start */
@@ -1436,6 +1462,10 @@ interface HostCalls {
     fun setFrameRate(c: SetFrameRateCall)
     /** a tab's title, which the bar shows */
     fun setTabTitle(c: SetTabTitleCall)
+    /** the media shown in the system's controls */
+    fun setNowPlaying(c: SetNowPlayingCall)
+    /** removes the media from the system's controls */
+    fun clearNowPlaying()
 }
 
 /** Runs a call on h and encodes its reply, null for a call not waited for. */
@@ -1532,6 +1562,8 @@ fun dispatchCall(h: HostCalls, buf: ByteArray): ByteArray? {
         87 -> { h.registerFont(RegisterFontCall(r)).encode(w); return w.toByteArray() }
         88 -> h.setFrameRate(SetFrameRateCall(r))
         89 -> h.setTabTitle(SetTabTitleCall(r))
+        90 -> h.setNowPlaying(SetNowPlayingCall(r))
+        91 -> h.clearNowPlaying()
     }
     return null
 }
@@ -2044,6 +2076,14 @@ object Event {
         w.int(id)
         w.int(node)
         w.string(action)
+        return w.toByteArray()
+    }
+    /** a command from the system's media controls; PositionMs is used for seeking */
+    @JvmStatic fun mediaCommand(command: Long, positionMs: Long): ByteArray {
+        val w = WireWriter()
+        w.uvarint(63)
+        w.int(command)
+        w.int(positionMs)
         return w.toByteArray()
     }
 }

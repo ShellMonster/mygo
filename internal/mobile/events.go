@@ -6,6 +6,7 @@ import (
 	"io"
 	"runtime"
 	"runtime/debug"
+	"time"
 
 	"github.com/egoist/mygo/internal/mobile/wire"
 	"github.com/egoist/mygo/internal/platform"
@@ -255,6 +256,10 @@ func (b *Backend) handle(msg []byte) []byte {
 		var e wire.NotificationClickedEvent
 		e.Decode(&r)
 		b.h.NotificationClicked(e.NotificationID)
+	case wire.EventMediaCommand:
+		var e wire.MediaCommandEvent
+		e.Decode(&r)
+		b.h.MediaCommand(platform.MediaCommand(e.Command), time.Duration(e.PositionMs)*time.Millisecond)
 	default:
 		if !b.handleNavigation(op, &r) {
 			b.handleSurface(op, &r, &w)

@@ -182,6 +182,11 @@ var calls = []msg{
 	{name: "SetFrameRate", doc: "how many Frames a second come from now on while they follow each other, a whole fraction of the display's rate, or 0 for the display's own (platform.FrameRateSurface)",
 		args: []field{f("ID", "int"), f("FPS", "float")}},
 	{name: "SetTabTitle", doc: "a tab's title, which the bar shows", args: []field{f("ID", "int"), f("Index", "int"), f("Title", "string")}},
+	{name: "SetNowPlaying", doc: "the media shown in the system's controls", args: []field{
+		f("Title", "string"), f("Artist", "string"), f("Artists", "strings"), f("Album", "string"), f("Artwork", "bytes"),
+		f("DurationMs", "int"), f("PositionMs", "int"), f("Rate", "float"), f("State", "string"), f("Commands", "int"),
+	}},
+	{name: "ClearNowPlaying", doc: "removes the media from the system's controls"},
 }
 
 // events go from the host to Go.
@@ -277,4 +282,5 @@ var events = []msg{
 		args: []field{f("ID", "int")}, reply: []field{f("Nodes", "bytes")}},
 	{name: "AccessibilityAction", doc: `an assistive technology's action on an element: "press", "increment", "decrement", "focus", "scrollForward", …`, wait: true,
 		args: []field{f("ID", "int"), f("Node", "int"), f("Action", "string")}, reply: []field{f("Handled", "bool")}},
+	{name: "MediaCommand", doc: "a command from the system's media controls; PositionMs is used for seeking", args: []field{f("Command", "int"), f("PositionMs", "int")}},
 }

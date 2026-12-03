@@ -98,10 +98,14 @@ object HostImpl : HostCalls {
         root.setBackgroundColor(themeColor(android.R.attr.colorBackground))
         a.setContentView(root)
         ViewCompat.requestApplyInsets(root)
+        NowPlaying.attach()
     }
 
     fun detach(a: Activity) {
-        if (activity === a) activity = null
+        if (activity === a) {
+            NowPlaying.release()
+            activity = null
+        }
     }
 
     /** Starts Go with no window to show, for what runs in the background. */
@@ -909,6 +913,9 @@ object HostImpl : HostCalls {
         Sound.close()
         return AudioCloseReply()
     }
+
+    override fun setNowPlaying(c: SetNowPlayingCall) = NowPlaying.set(c)
+    override fun clearNowPlaying() = NowPlaying.clear()
 
     override fun haptic(c: HapticCall) {
         val v: View = front()?.view ?: root

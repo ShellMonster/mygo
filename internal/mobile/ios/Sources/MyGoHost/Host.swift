@@ -594,6 +594,9 @@ final class Host: NSObject, HostCalls, UNUserNotificationCenterDelegate, UIDocum
         return AudioCloseReply()
     }
 
+    func setNowPlaying(_ c: SetNowPlayingCall) { NowPlaying.shared.set(c) }
+    func clearNowPlaying() { NowPlaying.shared.clear() }
+
     func haptic(_ c: HapticCall) {
         switch c.kind {
         case "selection": UISelectionFeedbackGenerator().selectionChanged()
