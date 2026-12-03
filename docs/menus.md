@@ -561,6 +561,24 @@ window.
 Accelerators are keys with modifiers joined by `+`, such as `CmdOrCtrl+N`
 or `Alt+Shift+F4`, in any case.
 
+Use `ParseAccelerator` to validate a user-provided accelerator and obtain its
+canonical form before assigning it to a menu item or registering a global
+shortcut:
+
+```go
+acc, err := mygo.ParseAccelerator(input)
+if err != nil {
+	return err
+}
+item.SetAccelerator(acc.String())
+```
+
+`ParseAccelerator` resolves platform-dependent modifiers for the current
+platform. `CmdOrCtrl` is `Super` on macOS and iOS and `Ctrl` elsewhere.
+`Accelerator.String()` returns the canonical form, which can be passed back to
+`ParseAccelerator`. `ValidAccelerator` is a convenience function when the
+parsed value is not needed.
+
 Modifiers:
 
 | Modifier | Key |

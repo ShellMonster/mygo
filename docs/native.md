@@ -797,6 +797,9 @@ The function runs on the main thread. Shortcuts use the syntax of
 `IsRegistered` manage them. `Register` fails when the shortcut is taken,
 by the app or, where the system tells, by another app.
 
+Use `ParseAccelerator` or `ValidAccelerator` to validate shortcuts supplied by
+users before calling `Register`.
+
 On Linux under X11 the app grabs the keys itself. Under Wayland, where apps
 cannot, the desktop binds shortcuts for the app through the XDG desktop
 portal, which KDE Plasma 6 and GNOME 48 and later provide, and so it does

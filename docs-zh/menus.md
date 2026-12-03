@@ -300,6 +300,18 @@ mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 
 快捷键是修饰键与按键用 `+` 连接的组合，例如 `CmdOrCtrl+N` 或 `Alt+Shift+F4`，不区分大小写。
 
+应用接受用户自定义的快捷键时，可以使用 `ParseAccelerator` 在把它交给菜单项或全局快捷键之前验证并得到规范形式：
+
+```go
+acc, err := mygo.ParseAccelerator(input)
+if err != nil {
+	return err
+}
+item.SetAccelerator(acc.String())
+```
+
+`ParseAccelerator` 根据当前运行平台解析平台相关的修饰键。`CmdOrCtrl` 在 macOS 和 iOS 上解析为 `Super`，其他平台解析为 `Ctrl`。`Accelerator.String()` 返回规范形式，可以再次传给 `ParseAccelerator`。不需要解析结果时，可以使用便捷函数 `ValidAccelerator`。
+
 修饰键：
 
 | 修饰键 | 按键 |
