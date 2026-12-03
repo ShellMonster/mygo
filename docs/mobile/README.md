@@ -157,6 +157,9 @@ running after `mygo dev` ends, as starting it again is slow.
   and `App.OnActivate`. Frames stop in between. The system may end an app in
   the background: `App.OnSaveState` keeps what it needs to come back, which
   the next launch finds in `App.RestoredState`.
+- **Android sharing**: `fileAssociations` registers matching MIME types for
+  opening files and for the system Share sheet. Shared provider files are
+  copied into the app cache before `App.OnOpenFile` receives their paths.
 - **Memory**: `App.OnMemoryWarning` is called as the system runs short. Native
   UI lets go of its renderer's textures and its caches of text then, and the
   next frame makes them again.

@@ -274,7 +274,7 @@ func androidManifest(c *Config, plugins mobilePlugins) []byte {
 	var b strings.Builder
 	b.WriteString(`<manifest xmlns:android="http://schemas.android.com/apk/res/android">` + "\n")
 	for _, p := range perms {
-		fmt.Fprintf(&b, "    <uses-permission android:name=%q />\n", p)
+		fmt.Fprintf(&b, "    <uses-permission android:name=\"%s\" />\n", xmlEscape(p))
 	}
 	theme := "Theme.MyGo"
 	if c.Android.Splash != "" {
@@ -302,9 +302,9 @@ func androidManifest(c *Config, plugins mobilePlugins) []byte {
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme=%q />
+                <data android:scheme="%s" />
             </intent-filter>
-`, s)
+`, xmlEscape(s))
 	}
 	for _, h := range c.Android.AppLinks {
 		// One filter a host: Android verifies the hosts of a filter together.
@@ -312,9 +312,29 @@ func androidManifest(c *Config, plugins mobilePlugins) []byte {
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host=%q />
+                <data android:scheme="https" android:host="%s" />
             </intent-filter>
-`, h)
+`, xmlEscape(h))
+	}
+	for _, fa := range c.FileAssociations {
+		mimeType := fa.MimeType
+		if mimeType == "" && len(fa.Ext) > 0 {
+			mimeType, _ = c.mimeType(fa)
+		}
+		if mimeType == "" {
+			continue
+		}
+		// File associations are also Android's share target declaration. Keep
+		// each action in its own filter so Android can match the same MIME type
+		// for opening one file and sharing one or many files.
+		for _, action := range []string{"android.intent.action.VIEW", "android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"} {
+			fmt.Fprintf(&b, `            <intent-filter>
+                <action android:name="%s" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="%s" />
+            </intent-filter>
+`, xmlEscape(action), xmlEscape(mimeType))
+		}
 	}
 	b.WriteString("        </activity>\n")
 	for _, x := range plugins.manifestApplication() {

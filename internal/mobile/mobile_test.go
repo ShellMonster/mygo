@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -81,6 +82,7 @@ type app struct {
 	posts []func()
 	// themes counts ThemeChanged.
 	themes atomic.Int32
+	opened chan []string
 }
 
 func (a *app) Ready() { close(a.ready) }
@@ -100,7 +102,7 @@ func (a *app) Activated(bool)                                    {}
 func (a *app) DidBecomeActive()                                  {}
 func (a *app) DidResignActive()                                  {}
 func (a *app) OpenURLs([]string)                                 {}
-func (a *app) OpenFiles([]string)                                {}
+func (a *app) OpenFiles(files []string)                          { a.opened <- append([]string(nil), files...) }
 func (a *app) MenuItemClicked(int)                               {}
 func (a *app) ThemeChanged()                                     { a.themes.Add(1) }
 func (a *app) DisplaysChanged()                                  {}
@@ -126,7 +128,7 @@ func startBackendApp(t *testing.T) (*Backend, *fakeHost, *app) {
 	t.Cleanup(func() { theHost = nil })
 	b := New()
 	h.b = b
-	a := &app{b: b, ready: make(chan struct{})}
+	a := &app{b: b, ready: make(chan struct{}), opened: make(chan []string, 8)}
 	inited := make(chan error, 1)
 	go func() {
 		if err := b.Init(a, platform.AppOptions{}); err != nil {
@@ -142,6 +144,29 @@ func startBackendApp(t *testing.T) (*Backend, *fakeHost, *app) {
 	wait.For(t, "the app to be ready", a.ready)
 	t.Cleanup(b.Quit)
 	return b, h, a
+}
+
+// TestOpenFilesEvent keeps all staged paths in one OnOpenFile delivery.
+func TestOpenFilesEvent(t *testing.T) {
+	_, _, a := startBackendApp(t)
+	deliver(encodeEvent(func(w *wire.Writer) {
+		w.Uvarint(wire.EventOpenURLs)
+		w.Strings([]string{
+			"file:///cache/shared/one%20file.md",
+			"file:///cache/shared/中文.md",
+			"file:///cache/shared/100%2520.md",
+			"file://localhost/cache/shared/localhost.md",
+		})
+	}), true)
+	got := wait.For(t, "the opened files", a.opened)
+	if want := []string{
+		"/cache/shared/one file.md",
+		"/cache/shared/中文.md",
+		"/cache/shared/100%20.md",
+		"/cache/shared/localhost.md",
+	}; !slices.Equal(got, want) {
+		t.Fatalf("opened files %q, want %q", got, want)
+	}
 }
 
 // onMain runs f on the backend's main thread and waits for it.

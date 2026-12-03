@@ -67,7 +67,7 @@ export default defineConfig({
 | `resources` | 复制到每个平台的应用中的文件和目录，与 `resources` 目录的内容放在一起，以各自的基名为名；见[资源](distribution.md#资源)，以及[平台资源](distribution.md#平台资源)，了解某个平台的文件 |
 | `resourcesExclude` | `resources` 目录中不放进应用的文件：它们在该目录中路径的模式，如 `["**/*.psd", "design"]`，其中 `**` 匹配任意数量的目录；Go 源文件总是被排除。见[排除文件](distribution.md#排除文件) |
 | `urlSchemes` | 应用打开的 URL 协议，例如 `myapp://…` 的 `myapp`，它们会传给 `App.OnOpenURL`；见[深度链接](app.md#深度链接) |
-| `fileAssociations` | 应用打开的文件类型，它们会传给 `App.OnOpenFile`；见[文件关联](app.md#文件关联) |
+| `fileAssociations` | 应用打开的文件类型，它们会传给 `App.OnOpenFile`；在 Android 上也会启用文件分享目标；见[文件关联](app.md#文件关联) |
 
 每个文件关联有：
 

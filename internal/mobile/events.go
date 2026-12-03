@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/url"
 	"runtime"
 	"runtime/debug"
+	"strings"
 
 	"github.com/egoist/mygo/internal/mobile/wire"
 	"github.com/egoist/mygo/internal/platform"
@@ -81,7 +83,13 @@ func (b *Backend) handle(msg []byte) []byte {
 		var urls, files []string
 		for _, u := range e.URLs {
 			if len(u) > 7 && u[:7] == "file://" {
-				files = append(files, u[7:])
+				path := strings.TrimPrefix(u, "file://")
+				if parsed, err := url.Parse(u); err == nil {
+					path = parsed.Path
+				} else if decoded, err := url.PathUnescape(path); err == nil {
+					path = decoded
+				}
+				files = append(files, path)
 			} else {
 				urls = append(urls, u)
 			}
