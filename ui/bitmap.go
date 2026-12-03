@@ -142,6 +142,9 @@ func DecodeBitmapScaled(data []byte, maxSide int) (*Bitmap, error) {
 	if s, ok := decodeBitmapScaledPNG(data, maxSide); ok {
 		return &Bitmap{img: s, w: s.W, h: s.H}, nil
 	}
+	if s, ok := decodeBitmapScaledJPEG(data, maxSide); ok {
+		return &Bitmap{img: s, w: s.W, h: s.H}, nil
+	}
 	s, err := decodeImage(data)
 	if err != nil {
 		return nil, err
@@ -436,6 +439,9 @@ func exifOrientation(jpg []byte) int {
 
 // tiffOrientation reads the Orientation tag of the first IFD of TIFF data.
 func tiffOrientation(t []byte) int {
+	if len(t) < 8 {
+		return 0
+	}
 	var bo binary.ByteOrder
 	switch string(t[:2]) {
 	case "II":
@@ -445,8 +451,12 @@ func tiffOrientation(t []byte) int {
 	default:
 		return 0
 	}
-	ifd := int(bo.Uint32(t[4:]))
-	if ifd < 8 || ifd+2 > len(t) {
+	ifd32 := bo.Uint32(t[4:])
+	if uint64(ifd32) > uint64(len(t)) {
+		return 0
+	}
+	ifd := int(ifd32)
+	if ifd < 8 || ifd > len(t)-2 {
 		return 0
 	}
 	n := int(bo.Uint16(t[ifd:]))
