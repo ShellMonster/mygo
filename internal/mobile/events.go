@@ -5,7 +5,7 @@ import (
 	"context"
 	"io"
 	"net/url"
-	"path/filepath"
+	"path"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -281,8 +281,7 @@ func mobileFilePath(raw string) (string, bool) {
 		u.User != nil || strings.ContainsRune(u.Path, 0) {
 		return "", false
 	}
-	path := filepath.FromSlash(u.Path)
-	return path, filepath.IsAbs(path)
+	return u.Path, path.IsAbs(u.Path)
 }
 
 // back handles Android's back for the window: its page goes back if it
