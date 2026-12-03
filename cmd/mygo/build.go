@@ -277,7 +277,7 @@ func buildPlatform(c *Config, goos, goarch string, opts buildOptions) ([]string,
 	if !opts.debug && keepInspector() {
 		logf("Keeping the inspector of native UI (MYGO_INSPECTOR=1)")
 	}
-	ldflags := "-s -w" + packageFlags(c) + updateFlags(c, target)
+	ldflags := "-s -w" + packageFlags(c, goos) + updateFlags(c, target)
 	if !opts.debug {
 		ldflags += " -X github.com/egoist/mygo.production=1"
 	}
@@ -576,14 +576,14 @@ func extraLDFlags() string {
 // packageFlags are the -ldflags that link what mygo.json says about the app
 // into it: Linux executables carry no metadata of their own, and the URL
 // schemes tell every platform which launch arguments are deep links.
-func packageFlags(c *Config) string {
+func packageFlags(c *Config, platform ...string) string {
 	var b strings.Builder
 	for _, v := range [][2]string{
 		{"packageName", c.Name},
 		{"packageVersion", c.Version},
 		{"packageIdentifier", c.Identifier},
 		{"packageURLSchemes", strings.Join(c.URLSchemes, ",")},
-		{"packageFileExtensions", strings.Join(c.fileExtensions(), ",")},
+		{"packageFileExtensions", strings.Join(c.fileExtensions(platform...), ",")},
 	} {
 		if v[1] != "" {
 			b.WriteString(" -X " + ldflagsQuote("github.com/egoist/mygo."+v[0]+"="+v[1]))
@@ -592,10 +592,13 @@ func packageFlags(c *Config) string {
 	return b.String()
 }
 
-// fileExtensions lists the extensions of all file associations.
-func (c *Config) fileExtensions() []string {
+// fileExtensions lists the extensions of the file associations for platform.
+func (c *Config) fileExtensions(platform ...string) []string {
 	var exts []string
 	for _, fa := range c.FileAssociations {
+		if len(platform) > 0 && !fa.appliesTo(platform[0]) {
+			continue
+		}
 		for _, ext := range fa.Ext {
 			exts = append(exts, strings.ToLower(ext))
 		}
@@ -757,6 +760,9 @@ func linuxDesktopEntry(c *Config, exec, icon string) string {
 	localized(&b, "Comment", c.Linux.Comment, func(l appLanguage) string { return l.Description })
 	var mime []string
 	for _, fa := range c.FileAssociations {
+		if !fa.appliesTo("linux") {
+			continue
+		}
 		t, _ := c.mimeType(fa)
 		mime = append(mime, t)
 	}

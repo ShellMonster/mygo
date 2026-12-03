@@ -196,6 +196,10 @@ export default defineConfig({
 });
 ```
 
+Use `platforms` to register an association only on selected build platforms.
+Its values are `darwin`, `windows`, `linux`, `ios` and `android`; omitting it
+registers the association everywhere.
+
 and open them with `OnOpenFile`, registered before `Run` so it also gets
 the files the app was started with:
 

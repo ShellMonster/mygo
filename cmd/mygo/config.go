@@ -170,6 +170,17 @@ type FileAssociation struct {
 	MimeType string `json:"mimeType"`
 	// Role is "Editor" (default) or "Viewer" (macOS).
 	Role string `json:"role"`
+	// Platforms limits the association to these build platforms (default all):
+	// "darwin", "windows", "linux", "ios" or "android".
+	Platforms []string `json:"platforms,omitempty"`
+}
+
+var fileAssociationPlatforms = []string{"darwin", "windows", "linux", "ios", "android"}
+
+// appliesTo reports whether the association belongs to platform. An empty
+// platform means that the caller is asking for all associations.
+func (f FileAssociation) appliesTo(platform string) bool {
+	return len(f.Platforms) == 0 || platform == "" || slices.Contains(f.Platforms, platform)
 }
 
 // mimeType returns the MIME type of an association, and whether the app
@@ -497,6 +508,19 @@ func (c *Config) validate() error {
 		}
 		if fa.Role != "" && fa.Role != "Editor" && fa.Role != "Viewer" {
 			return fmt.Errorf("fileAssociations[%d].role is Editor or Viewer", i)
+		}
+		seenPlatforms := map[string]bool{}
+		for j, platform := range fa.Platforms {
+			if platform == "" {
+				return fmt.Errorf("fileAssociations[%d].platforms[%d] is empty, want one of %s", i, j, strings.Join(fileAssociationPlatforms, ", "))
+			}
+			if !slices.Contains(fileAssociationPlatforms, platform) {
+				return fmt.Errorf("fileAssociations[%d].platforms[%d] %q is unknown, want one of %s", i, j, platform, strings.Join(fileAssociationPlatforms, ", "))
+			}
+			if seenPlatforms[platform] {
+				return fmt.Errorf("fileAssociations[%d].platforms[%d] repeats %q", i, j, platform)
+			}
+			seenPlatforms[platform] = true
 		}
 	}
 	if ext := strings.ToLower(filepath.Ext(c.MacOS.Icon)); c.MacOS.Icon != "" && ext != ".car" && ext != ".icon" && ext != ".icns" {

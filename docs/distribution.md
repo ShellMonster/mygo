@@ -973,8 +973,8 @@ property list in XML.
 
 `urlSchemes` and `fileAssociations` in the configuration (see
 [deep links](app.md#deep-links) and [file associations](app.md#file-associations))
-are registered by each package: in the macOS app's `Info.plist`, by the
-Windows installer, and by the Linux desktop entry, install script,
+are registered by each package, subject to each association's optional
+`platforms` filter: in the macOS app's `Info.plist`, by the Windows installer, and by the Linux desktop entry, install script,
 Debian and RPM packages and PKGBUILD.
 
 ## Publishing

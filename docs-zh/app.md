@@ -134,6 +134,9 @@ export default defineConfig({
 });
 ```
 
+使用 `platforms` 可让文件关联只在指定的构建平台注册。可选值为
+`darwin`、`windows`、`linux`、`ios` 和 `android`；省略该字段时会在所有平台注册。
+
 并在 `Run` 之前注册 `OnOpenFile` 来打开它们，这样它也能收到应用启动时带的文件：
 
 ```go

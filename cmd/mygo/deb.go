@@ -324,6 +324,9 @@ func linuxIcons(c *Config) ([]linuxIcon, error) {
 func mimePackage(c *Config) string {
 	var b strings.Builder
 	for _, fa := range c.FileAssociations {
+		if !fa.appliesTo("linux") {
+			continue
+		}
 		t, defined := c.mimeType(fa)
 		if !defined {
 			continue

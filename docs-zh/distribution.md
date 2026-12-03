@@ -562,7 +562,7 @@ resources/darwin/
 
 ## URL 协议与文件类型
 
-配置中的 `urlSchemes` 和 `fileAssociations`（见[深度链接](app.md#深度链接)和[文件关联](app.md#文件关联)）由每个包注册：macOS 应用的 `Info.plist`、Windows 安装程序，以及 Linux 桌面条目、安装脚本、Debian 和 RPM 包和 PKGBUILD。
+配置中的 `urlSchemes` 和 `fileAssociations`（见[深度链接](app.md#深度链接)和[文件关联](app.md#文件关联)）由每个包按关联的可选 `platforms` 筛选后注册：macOS 应用的 `Info.plist`、Windows 安装程序，以及 Linux 桌面条目、安装脚本、Debian 和 RPM 包和 PKGBUILD。
 
 ## 发布
 

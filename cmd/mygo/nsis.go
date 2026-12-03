@@ -582,6 +582,9 @@ func nsisAssociations(c *Config, exe string) (register, unregister string) {
 		return -1
 	}, c.Identifier)
 	for _, fa := range c.FileAssociations {
+		if !fa.appliesTo("windows") {
+			continue
+		}
 		for _, ext := range fa.Ext {
 			progID := prefix + "." + strings.ToLower(ext)
 			class := `Software\Classes\` + progID

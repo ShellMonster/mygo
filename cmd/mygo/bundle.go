@@ -282,6 +282,9 @@ func infoPlist(c *Config, executable, icon, iconName string) []byte {
 	}
 	var docs []any
 	for _, fa := range c.FileAssociations {
+		if !fa.appliesTo("darwin") {
+			continue
+		}
 		role := fa.Role
 		if role == "" {
 			role = "Editor"

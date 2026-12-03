@@ -191,7 +191,7 @@ func (t *androidToolchain) buildGo(ctx context.Context, c, dc *Config, tk *task,
 	if a.goarch == "arm" {
 		env = append(env, "GOARM=7")
 	}
-	ldflags := "-s -w" + packageFlags(dc)
+	ldflags := "-s -w" + packageFlags(dc, "android")
 	if !opts.debug {
 		ldflags += " -X github.com/egoist/mygo.production=1"
 	}

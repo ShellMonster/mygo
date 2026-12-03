@@ -98,7 +98,7 @@ func (t *iosToolchain) buildApp(ctx context.Context, c, dc *Config, tk *task, op
 		return "", err
 	}
 	lib := filepath.Join(work, "libapp.a")
-	ldflags := "-s -w" + packageFlags(dc)
+	ldflags := "-s -w" + packageFlags(dc, "ios")
 	if !opts.debug {
 		ldflags += " -X github.com/egoist/mygo.production=1"
 	}

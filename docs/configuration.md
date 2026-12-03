@@ -84,6 +84,7 @@ Each file association has:
 | `name` | what the files are: `"Markdown Document"` |
 | `mimeType` | their MIME type, by which Linux identifies files; the app defines an unregistered one (`x-`), and without one `application/x-<app>-<ext>` |
 | `role` | `Editor` (the default) or `Viewer`, on macOS |
+| `platforms` | the build platforms that register the association: `darwin`, `windows`, `linux`, `ios` or `android`; omitted or empty means every platform |
 
 ## i18n
 
