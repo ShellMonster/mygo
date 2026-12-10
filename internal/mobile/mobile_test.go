@@ -136,7 +136,7 @@ func startBackendApp(t *testing.T) (*Backend, *fakeHost, *app) {
 		inited <- nil
 		b.Run()
 	}()
-	if err := <-inited; err != nil {
+	if err := wait.For(t, "the app to be initialized", inited); err != nil {
 		t.Fatal(err)
 	}
 	wait.For(t, "the app to be ready", a.ready)

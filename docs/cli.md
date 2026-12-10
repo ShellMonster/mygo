@@ -27,13 +27,13 @@ which `go tool mygo` runs at the version it pins.
 The CLI is a Go program, which Go runs too, without installing it:
 
 ```sh
-go run github.com/egoist/mygo/cmd/mygo@latest init my-app
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.10 init my-app
 ```
 
 `go install` puts `mygo` on your `PATH`:
 
 ```sh
-go install github.com/egoist/mygo/cmd/mygo@latest
+go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.10
 ```
 
 Either way, building apps needs Go, which compiles them.
@@ -89,9 +89,21 @@ guidance.
 
 ## mygo vet
 
-`mygo vet [dir]` runs Go vet and then checks native UI build lifetimes.
-The directory defaults to the current directory. See the [UI migration
-guide](ui/migration.md) for the lifetime rules.
+`mygo vet [dir]` runs Go vet and then checks the native UI of the
+packages for the mistakes of the 1.0 model: a signal, or a value of the
+window read like one (`c.Theme()`, `c.Preferences()`, `c.Zoom()`,
+`c.Modifiers()`, `c.Direction()`), read in a view's body outside any
+binding, elements made outside a view (in a handler, a
+goroutine, `init` or a package variable), `Draw` reading signals,
+`ui.Current()` in a goroutine, signals written while a binding runs, in
+a view's body, in an `Effect` or from a goroutine, `ui.Refresh` outside
+a handler, a `ui.Watch` or `ui.Effect` returning on a plain variable
+before it reads any signal (which then never runs again), unstable `For`
+keys, and style attributes written where they panic (a state in a state,
+an attribute that changes in a state or in `s.When`, or a function, signal
+or memo given with more values, as `s.Padding(fn, 8)`). The directory defaults to the current directory. The [UI
+migration guide](ui/migration.md#checking-with-mygo-vet) explains each
+check and what to do instead.
 
 Use `mygo vet -json [dir]` in editors and CI to collect findings from both
 checks in one JSON object on stdout. Its `schemaVersion` is `1`.
@@ -104,6 +116,25 @@ fixes retain the Go toolchain's format. `nativeUI` contains objects with
 Both arrays are empty on a clean run. A complete report with findings exits
 with status 1. If a check cannot complete, the command exits with status 1
 and prints the error to stderr without writing a report.
+
+## mygo migrate-ui
+
+```
+mygo migrate-ui [-write] [dir]
+```
+
+Rewrites native UI written for the `ui` of before 1.0 toward 1.0's: the
+`*ui.Context` parameters and arguments go, style methods become
+style attributes of package `style`, moved and renamed names follow,
+and a simple `if el.Clicked() { … }` becomes `.OnClick(func() { … })`.
+What is not mechanical gets a `// TODO(mygo 1.0): …` comment above it.
+The directory defaults to the current directory.
+
+Without `-write` it lists the files it would change and the TODOs, at
+their lines after the migration; with `-write` it writes the files and
+lists the TODOs left. A second run changes nothing. See the [UI
+migration guide](ui/migration.md#migrating-with-mygo-migrate-ui) for
+what it rewrites, then run `mygo vet`.
 
 ## mygo dev
 
@@ -157,8 +188,6 @@ says so: ad hoc signatures change with every build, and macOS takes each
 one for another app. `-sign` uses another identity, which a provisioning
 profile needs, and `-sign -` signs ad hoc.
 
-| Flag | |
-|---|---|
 With `-web`, mygo dev develops an app of [native UI in browsers](ui/browsers.md)
 instead: it compiles the app to WebAssembly, serves it at
 `http://localhost:5174` (or the next free port), opens it, and rebuilds it as
@@ -346,7 +375,7 @@ to the configuration.
 ## mygo doctor
 
 Checks the development machine: Go, Bun and the webview of the platform,
-which projects with a web frontend need (on Linux GTK 3 too, and not
+which projects with a web frontend need (on Linux GTK 4 too, and not
 WebKitGTK in a project whose `linux.webview` is `false`), and the tools of optional
 features: NSIS for Windows installers (which `mygo build` downloads on
 Windows), `signtool` or `osslsigncode` for signing Windows apps, `gh` for
@@ -362,7 +391,7 @@ Prints the version of the CLI.
 |---|---|
 | `CGO_ENABLED` | `0` by default when unset or empty; set to `1` for app dependencies that need cgo, including in `mygo dev`, `mygo build` and `mygo generate` |
 | `MYGO_LDFLAGS` | more `-ldflags` for the builds of `mygo build`, after its own, such as `-X example.com/app/internal/crash.DSN=…` or `-buildid=`; split at spaces outside quotes, as `go build -ldflags` splits them |
-| `GOFLAGS` | Go's flags; `mygo build` adds the tags of its `-tags=…` to its own, such as `-tags=mygo_nowebview` for a Windows app [without WebView2](ui/windows.md#no-webview) |
+| `GOFLAGS` | Go's flags; `mygo build` adds the tags of its `-tags=…` to its own, such as `-tags=mygo_nowebview` for an app [without a webview](ui/windows.md#no-webview) |
 | `MYGO_INSPECTOR` | `1` keeps the [inspector of native UI](ui/inspector.md) in production builds of `mygo build`, which leave it out |
 | `MYGO_UPDATER_PRIVATE_KEY` | the secret key that signs updates, for `mygo build` |
 | `MYGO_WINDOWS_CERTIFICATE_PASSWORD` | the password of `windows.certificate`, for `mygo build` |
