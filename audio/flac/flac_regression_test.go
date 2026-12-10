@@ -60,7 +60,7 @@ func readTestFile(t *testing.T, name string) []byte {
 
 func lastFrame(t *testing.T, r *bytes.Reader, info *meta.StreamInfo) (int64, int64) {
 	t.Helper()
-	start, err := dataStart(r, 0)
+	start, err := dataStart(r, 0, r.Size())
 	if err != nil {
 		t.Fatal(err)
 	}
