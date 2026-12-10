@@ -56,6 +56,7 @@ type Backend struct {
 	updates          []*platform.MenuItem
 	hotkeys          map[int]string
 	hotkeyNames      map[int]string
+	hotkeyIDs        map[int]string
 	clipboard        transfer.Data
 	clipboardRelease func()
 	// ClipboardConcealed is whether the last write marked its content
@@ -239,6 +240,12 @@ func (b *Backend) Quit() {
 		close(b.quit)
 	}
 }
+
+// ClaimMainThread makes the calling goroutine the main thread before Init
+// does, as a real backend knows its main thread from the start: until
+// then every goroutine passes for it, and a call made off it before Run
+// can't be told from one made on it.
+func (b *Backend) ClaimMainThread() { b.mainID = goroutineID() }
 
 func (b *Backend) IsMainThread() bool { return b.mainID == 0 || goroutineID() == b.mainID }
 
@@ -455,13 +462,17 @@ func (b *Backend) MonospacedTrayTitles() int {
 	return b.trayMonospaced
 }
 
-func (b *Backend) RegisterHotkey(id int, acc, description string) error {
+func (b *Backend) RegisterHotkey(id int, acc string, o platform.HotkeyOptions) error {
 	b.mu.Lock()
 	b.hotkeys[id] = acc
 	if b.hotkeyNames == nil {
 		b.hotkeyNames = map[int]string{}
 	}
-	b.hotkeyNames[id] = description
+	b.hotkeyNames[id] = o.Description
+	if b.hotkeyIDs == nil {
+		b.hotkeyIDs = map[int]string{}
+	}
+	b.hotkeyIDs[id] = o.Name
 	b.mu.Unlock()
 	return nil
 }
@@ -491,6 +502,15 @@ func (b *Backend) HotkeyDescription(acc string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.hotkeyNames[id]
+}
+
+// HotkeyID returns the id a global shortcut was given
+// (GlobalShortcutOptions.ID), "" for none.
+func (b *Backend) HotkeyID(acc string) string {
+	id := b.hotkey(acc)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.hotkeyIDs[id]
 }
 
 // BindHotkey simulates a desktop that binds global shortcuts for apps
@@ -1742,6 +1762,7 @@ type Surface struct {
 	Scale float64
 
 	mu          sync.Mutex
+	capture     bool
 	requests    int
 	frames      int
 	pixels      []byte
@@ -1843,6 +1864,22 @@ func (s *Surface) PresentPixels(pix []byte, stride, width, height int) {
 	for y := 0; y < height; y++ {
 		copy(s.pixels[y*4*width:(y+1)*4*width], pix[y*stride:])
 	}
+}
+
+// CaptureKeys records whether the content takes every key first
+// (CapturingKeys).
+func (s *Surface) CaptureKeys(on bool) {
+	s.mu.Lock()
+	s.capture = on
+	s.mu.Unlock()
+}
+
+// CapturingKeys reports whether the content asked for every key first, as
+// a shortcut recorder does while it records.
+func (s *Surface) CapturingKeys() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.capture
 }
 
 func (s *Surface) SetCursor(c platform.Cursor) {
