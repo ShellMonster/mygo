@@ -9,8 +9,6 @@ import (
 	"syscall"
 	"unsafe"
 
-	"golang.org/x/sys/windows"
-
 	"github.com/egoist/mygo/audio/mp4"
 )
 
@@ -33,7 +31,13 @@ const (
 	mftOutputDataBufferIncomplete    = 0x01000000
 )
 
-type windowsGUID = windows.GUID
+// windowsGUID is a Windows GUID, as COM lays it out.
+type windowsGUID struct {
+	Data1 uint32
+	Data2 uint16
+	Data3 uint16
+	Data4 [8]byte
+}
 
 var (
 	clsidCMSAACDecMFT          = windowsGUID{Data1: 0x32d186a7, Data2: 0x218f, Data3: 0x4c75, Data4: [8]byte{0x88, 0x76, 0xdd, 0x77, 0x27, 0x3a, 0x89, 0x99}}
@@ -111,8 +115,8 @@ const (
 )
 
 var (
-	mfplat                   = windows.NewLazySystemDLL("mfplat.dll")
-	ole32                    = windows.NewLazySystemDLL("ole32.dll")
+	mfplat                   = systemDLL("mfplat.dll")
+	ole32                    = systemDLL("ole32.dll")
 	procMFStartup            = mfplat.NewProc("MFStartup")
 	procMFShutdown           = mfplat.NewProc("MFShutdown")
 	procMFCreateMediaType    = mfplat.NewProc("MFCreateMediaType")
@@ -667,4 +671,22 @@ func (c *codec) Decode(dst []float32, packet []byte) ([]float32, error) {
 		return dst, err
 	}
 	return append(dst, decoded...), nil
+}
+
+// systemDLL loads a DLL from the system directory only, never from the
+// app's directory or the search path, as internal/windows does.
+func systemDLL(name string) *syscall.LazyDLL {
+	return syscall.NewLazyDLL(systemDirectory() + `\` + name)
+}
+
+// systemDirectory returns Windows's system directory, as
+// GetSystemDirectoryW tells it.
+func systemDirectory() string {
+	get := syscall.NewLazyDLL("kernel32.dll").NewProc("GetSystemDirectoryW") // a KnownDLL
+	buf := make([]uint16, syscall.MAX_PATH)
+	n, _, _ := get.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 || int(n) > len(buf) {
+		return `C:\Windows\System32`
+	}
+	return syscall.UTF16ToString(buf[:n])
 }
