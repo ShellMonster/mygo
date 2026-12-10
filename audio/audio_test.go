@@ -471,6 +471,43 @@ func TestPauseWhileSeekWaitingFadesOut(t *testing.T) {
 	}
 }
 
+// A stream late after a seek holds no level: the last sample fades out
+// over the ramp, the output is silent while it waits, and its samples
+// then fade in from silence instead of starting at full level.
+func TestSeekWaitingLongFadesOutAndIn(t *testing.T) {
+	setup(t)
+	src := &pendingSeekSource{ready: true}
+	p := newPlayer(src, sampleRate, 1, -1)
+	p.Play()
+	before := render(10)
+	src.ready = false
+	p.Seek(0)
+	out := render(rampFrames * 3)
+	last := float64(before[len(before)-channels])
+	maxStep := last/rampFrames + 1e-4
+	prev := last
+	for f := 0; f < rampFrames; f++ {
+		v := float64(out[f*channels])
+		if math.Abs(v-prev) > maxStep {
+			t.Fatalf("waiting, frame %d steps from %v to %v", f, prev, v)
+		}
+		prev = v
+	}
+	for f := rampFrames; f < rampFrames*3; f++ {
+		if out[f*channels] != 0 {
+			t.Fatalf("still waiting, frame %d is %v, want silence", f, out[f*channels])
+		}
+	}
+	src.ready = true
+	in := render(rampFrames + 10)
+	if first := float64(in[0]); first > 0.5/rampFrames*2+1e-4 {
+		t.Errorf("the stream's first sample comes in at %v, not fading in", first)
+	}
+	if end := in[(rampFrames+5)*channels]; math.Abs(float64(end)-0.5) > 1e-3 {
+		t.Errorf("after the fade, the stream is at %v, want 0.5", end)
+	}
+}
+
 func TestClose(t *testing.T) {
 	setup(t)
 	p := NewSound(sampleRate, 1, ramp(1000)).Play()

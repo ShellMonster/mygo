@@ -372,18 +372,33 @@ func (v *voice) play(out []float32, master float64) (int, bool) {
 		v.bank.set(step)
 		reach = v.bank.reach
 	}
+	// The last sample mixed, which a seek fades out from, kept in
+	// locals while mixing and in the voice once it stops.
+	lastL, lastR := v.lastL, v.lastR
 	for i := 0; i < len(out); i += 2 {
 		n := int64(v.phase)
 		for v.head <= v.idx+n+int64(reach) {
 			if !v.next() {
+				v.lastL, v.lastR = lastL, lastR
 				// The stream is late: silence until it catches up.
 				if v.seekRampLeft > 0 || !v.playing && v.rampLeft > 0 {
-					// Hold the last sample while a seek waits for the
-					// stream, then crossfade once the new source is ready.
+					// While a seek waits for the stream, the last sample
+					// fades out over what is left of its ramp, as it would
+					// under the new samples, which then crossfade in from
+					// where it is: a stream late by more than the ramp
+					// holds no level, its samples fading in with the gain.
 					if v.playing {
-						for j := i; j < len(out); j += 2 {
+						for j := i; j < len(out) && v.seekRampLeft > 0; j += 2 {
+							k := float32(v.seekRampLeft-1) / float32(v.seekRampLeft)
+							v.lastL, v.lastR = v.lastL*k, v.lastR*k
 							out[j] += v.lastL
 							out[j+1] += v.lastR
+							v.seekRampLeft--
+						}
+						if v.seekRampLeft == 0 {
+							v.lastL, v.lastR = 0, 0
+							v.fadeIn = true
+							v.retarget(v.target)
 						}
 						return len(out) / 2, true
 					}
@@ -414,6 +429,7 @@ func (v *voice) play(out []float32, master float64) (int, bool) {
 		v.idx += n
 		v.phase -= float64(n)
 		if v.ended() {
+			v.lastL, v.lastR = lastL, lastR
 			v.atEnd = v.atEnd || v.playing
 			v.playing = false
 			if v.seekRampLeft > 0 {
@@ -438,6 +454,7 @@ func (v *voice) play(out []float32, master float64) (int, bool) {
 			v.advanceGain()
 		} else if !v.playing {
 			// Faded out.
+			v.lastL, v.lastR = lastL, lastR
 			return i / 2, false
 		}
 		var l, r float32
@@ -454,11 +471,12 @@ func (v *voice) play(out []float32, master float64) (int, bool) {
 			right = v.seekTailR*old + right*(1-old)
 			v.seekRampLeft--
 		}
-		v.lastL, v.lastR = left, right
+		lastL, lastR = left, right
 		out[i] += left
 		out[i+1] += right
 		v.phase += step
 	}
+	v.lastL, v.lastR = lastL, lastR
 	return len(out) / 2, true
 }
 
