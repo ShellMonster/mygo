@@ -12,6 +12,7 @@ package flac
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"math"
@@ -83,7 +84,7 @@ func NewDecoder(r io.ReadSeeker) (audio.Decoder, error) {
 		return nil, errors.New("flac: no stream info")
 	}
 	d := &decoder{r: r, info: st.Info, start: start, size: size}
-	d.seek = parseSeekTable(head, size-start)
+	d.seek = readSeekTable(r, from, start, size)
 	if err := d.at(start); err != nil {
 		return nil, err
 	}
@@ -97,56 +98,60 @@ type seekPoint struct {
 
 const maxSeekTableBytes = 1 << 20
 
-// parseSeekTable returns the valid seek points in the metadata in head. A
-// malformed table is ignored so it cannot affect decoding or seeking.
-func parseSeekTable(head []byte, audioSize int64) []seekPoint {
-	if audioSize <= 0 || len(head) < 4 || string(head[:4]) != "fLaC" {
+// readSeekTable returns the valid seek points of the SEEKTABLE among the
+// metadata blocks of the FLAC at off, whose frames start at start, reading
+// that block alone. A malformed table, or a second one, is ignored, so it
+// cannot affect decoding or seeking.
+func readSeekTable(r io.ReadSeeker, off, start, size int64) []seekPoint {
+	if size-start <= 0 {
 		return nil
 	}
-	var points []seekPoint
-	off := 4
-	var prevSample, prevOffset uint64
-	seenPlaceholder := false
-	seenSeekTable := false
-	for {
-		if off+4 > len(head) {
+	var body []byte
+	var h [4]byte
+	for off += 4; off < start; {
+		if _, err := r.Seek(off, io.SeekStart); err != nil {
 			return nil
 		}
-		h := head[off : off+4]
-		length := int(h[1])<<16 | int(h[2])<<8 | int(h[3])
+		if _, err := io.ReadFull(r, h[:]); err != nil {
+			return nil
+		}
+		length := int64(h[1])<<16 | int64(h[2])<<8 | int64(h[3])
 		off += 4
-		if length > len(head)-off {
-			return nil
-		}
 		if h[0]&0x7f == 3 {
-			if seenSeekTable {
+			if body != nil || length == 0 || length%18 != 0 || length > maxSeekTableBytes || off+length > start {
 				return nil
 			}
-			seenSeekTable = true
-			if length == 0 || length%18 != 0 || length > maxSeekTableBytes {
+			body = make([]byte, length)
+			if _, err := io.ReadFull(r, body); err != nil {
 				return nil
-			}
-			body := head[off : off+length]
-			for i := 0; i < len(body); i += 18 {
-				sample := uint64(body[i])<<56 | uint64(body[i+1])<<48 | uint64(body[i+2])<<40 | uint64(body[i+3])<<32 |
-					uint64(body[i+4])<<24 | uint64(body[i+5])<<16 | uint64(body[i+6])<<8 | uint64(body[i+7])
-				offset := uint64(body[i+8])<<56 | uint64(body[i+9])<<48 | uint64(body[i+10])<<40 | uint64(body[i+11])<<32 |
-					uint64(body[i+12])<<24 | uint64(body[i+13])<<16 | uint64(body[i+14])<<8 | uint64(body[i+15])
-				if sample == math.MaxUint64 {
-					seenPlaceholder = true
-					continue
-				}
-				if seenPlaceholder || offset >= uint64(audioSize) || (len(points) > 0 && (sample <= prevSample || offset < prevOffset)) {
-					return nil
-				}
-				points = append(points, seekPoint{sample: sample, offset: offset})
-				prevSample, prevOffset = sample, offset
 			}
 		}
 		off += length
 		if h[0]&0x80 != 0 {
 			break
 		}
+	}
+	return seekPoints(body, uint64(size-start))
+}
+
+// seekPoints returns the points of a SEEKTABLE's body: in order, within
+// the audio, placeholders only after the others; nil when they are not.
+func seekPoints(body []byte, audioSize uint64) []seekPoint {
+	var points []seekPoint
+	var prevSample, prevOffset uint64
+	seenPlaceholder := false
+	for i := 0; i+18 <= len(body); i += 18 {
+		sample := binary.BigEndian.Uint64(body[i:])
+		offset := binary.BigEndian.Uint64(body[i+8:])
+		if sample == math.MaxUint64 {
+			seenPlaceholder = true
+			continue
+		}
+		if seenPlaceholder || offset >= audioSize || (len(points) > 0 && (sample <= prevSample || offset < prevOffset)) {
+			return nil
+		}
+		points = append(points, seekPoint{sample: sample, offset: offset})
+		prevSample, prevOffset = sample, offset
 	}
 	return points
 }

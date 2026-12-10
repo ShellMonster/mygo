@@ -13,18 +13,18 @@ import (
 	"github.com/mewkiz/flac/meta"
 )
 
-type countingReadSeeker struct {
+type seekCountingReader struct {
 	io.ReadSeeker
 	seeks int
 	reads int
 }
 
-func (r *countingReadSeeker) Seek(offset int64, whence int) (int64, error) {
+func (r *seekCountingReader) Seek(offset int64, whence int) (int64, error) {
 	r.seeks++
 	return r.ReadSeeker.Seek(offset, whence)
 }
 
-func (r *countingReadSeeker) Read(p []byte) (int, error) {
+func (r *seekCountingReader) Read(p []byte) (int, error) {
 	r.reads++
 	return r.ReadSeeker.Read(p)
 }
@@ -147,7 +147,7 @@ func TestSeektableWithID3Prefix(t *testing.T) {
 
 func setPositionCounts(t *testing.T, b []byte, target int64) (seeks, reads int) {
 	t.Helper()
-	r := &countingReadSeeker{ReadSeeker: bytes.NewReader(b)}
+	r := &seekCountingReader{ReadSeeker: bytes.NewReader(b)}
 	d, err := flac.NewDecoder(r)
 	if err != nil {
 		t.Fatal(err)
