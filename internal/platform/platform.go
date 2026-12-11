@@ -582,8 +582,22 @@ type WindowOptions struct {
 	OwnScene bool
 }
 
+// SessionProxyConfig describes an HTTP CONNECT proxy for one desktop website data store.
+type SessionProxyConfig struct {
+	// HTTPProxy is the proxy endpoint as an http URL with a numeric IP address
+	// and explicit port (for example "http://127.0.0.1:8080" or "http://[::1]:8080").
+	// Hostnames are rejected so the proxy destination cannot be redirected by
+	// DNS resolution or rebinding and so proxy auth challenges match unambiguously.
+	HTTPProxy string
+	// Username is the optional HTTP Basic proxy username.
+	Username string
+	// Password is the optional HTTP Basic proxy password.
+	Password string
+}
+
 // DataStoreOptions describe a website data store (AppController.NewDataStore).
 type DataStoreOptions struct {
+	Proxy *SessionProxyConfig
 	// ID identifies a persistent store from one run to the next: a UUID
 	// in lowercase hex with dashes, which the core derives from the
 	// session's name. It is empty for an ephemeral store.
@@ -830,6 +844,22 @@ type Page interface {
 	// the main thread exactly once, maybe before PictureInPictureActive
 	// returns.
 	PictureInPictureActive(cb func(active bool))
+	// SetMemoryTarget asks the web engine to keep the page's memory at
+	// target, applied once the web view is made; a backend without such
+	// a hint does nothing.
+	SetMemoryTarget(target MemoryTarget)
+	// Suspend suspends the page, which must not show: its scripts,
+	// timers and animations stop, and the engine may give its memory
+	// back. cb runs on the main thread exactly once, maybe before Suspend
+	// returns, with nil once the page is suspended, ErrUnsupported where
+	// the backend can't suspend a page.
+	Suspend(cb func(err error))
+	// Resume lets a page that Suspend suspended run again; it does
+	// nothing for one running.
+	Resume()
+	// IsSuspended reports whether the page is suspended, false where the
+	// backend can't suspend a page.
+	IsSuspended() bool
 	// SessionState returns the engine's own state of the page's
 	// back/forward list, with the scroll positions and form state it
 	// saved of its entries, nil where the backend keeps none.
@@ -899,6 +929,16 @@ const (
 	CaptureNone CaptureState = iota
 	CaptureActive
 	CaptureMuted
+)
+
+// MemoryTarget is how much memory a page's web engine aims to use
+// (Page.SetMemoryTarget). The values are WebView2's
+// COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL.
+type MemoryTarget int
+
+const (
+	MemoryNormal MemoryTarget = iota
+	MemoryLow
 )
 
 // WebView is a web view in a window showing a Surface, which its content
@@ -1620,12 +1660,23 @@ type TrayHandler interface {
 	// AppearanceChanged tells that the bar the icon shows on turned dark
 	// or light.
 	AppearanceChanged()
+	// VisibleChanged tells that the icon became visible or hidden (for
+	// example, when the user ⌘-drags a removable icon out of the macOS
+	// menu bar).
+	VisibleChanged(visible bool)
 }
 
 // Tray is a status bar / notification area icon.
 type Tray interface {
 	// SetID names the icon across launches (macOS's autosave name).
 	SetID(id string)
+	// SetRemovable allows the user to remove the icon from the menu bar
+	// by dragging it out while holding ⌘ (macOS).
+	SetRemovable(on bool)
+	// Visible reports whether the icon is currently shown.
+	Visible() bool
+	// SetVisible shows or hides the icon.
+	SetVisible(visible bool)
 	// Dark reports whether the bar the icon shows on is dark.
 	Dark() bool
 	SetImage(png []byte, template bool) error
@@ -1652,6 +1703,9 @@ type Notification struct {
 	Subtitle string
 	Body     string
 	Silent   bool
+	// Level is how much the notification interrupts the user
+	// (mygo.NotificationLevel).
+	Level NotificationLevel
 	// Group gathers the notifications that share it (threadIdentifier on
 	// macOS).
 	Group string
@@ -1661,6 +1715,21 @@ type Notification struct {
 	Image  []byte
 	Sender *NotificationSender
 }
+
+// NotificationLevel is how much a notification interrupts the user, in
+// the order of mygo.NotificationLevel's constants.
+type NotificationLevel int
+
+const (
+	// NotificationActive shows a banner and plays the sound: the default.
+	NotificationActive NotificationLevel = iota
+	// NotificationPassive goes straight to the notification history, with
+	// no banner and no sound, where the platform can.
+	NotificationPassive
+	// NotificationTimeSensitive breaks through a Focus that allows it
+	// (macOS and iOS, with the entitlement).
+	NotificationTimeSensitive
+)
 
 // NotificationSender describes an incoming direct message's sender.
 type NotificationSender struct {

@@ -194,6 +194,10 @@ type engine struct {
 	// textGen is the text system's atlas generations prev was painted
 	// with: glyphs of another refer to other places in the atlases.
 	textGen [2]uint64
+	// textVer is the versions of the atlases when prev was painted: the
+	// masks a frame draws for the first time are in their transient room,
+	// which another window's frame may since have drawn over (#750).
+	textVer [2]uint64
 	// tabsUsed, prettyUsed and breakAllUsed say the window's text system
 	// was told to set tab stops, keep last lines from holding a word alone
 	// and break lines between any graphemes, as the first text asked: each window's, which may be its own (a
@@ -292,6 +296,10 @@ type engine struct {
 	shortcuts []*shortcut
 	// textInput is the node a text input method edits, 0 for none.
 	textInput nodeID
+	// sentInput is the state last told the host, so an unchanged frame
+	// does not ask the platform again.
+	sentInput    platform.TextInputState
+	sentInputSet bool
 	// unfocused says the window does not have the keyboard (inactive is
 	// whether it is drawn active, which it can be without); activeFn, set
 	// once a text input is made, follows it changing (caret.go); blink
@@ -348,6 +356,11 @@ type engine struct {
 	// which the next takes up.
 	spareMoving  []movingRef
 	reduceMotion bool
+	// desktopReduce is whether the desktop asks for less motion, which
+	// the app's motion setting (Context.SetMotion) may override into
+	// reduceMotion.
+	desktopReduce bool
+	motionSetting MotionSetting
 	// hasExit says at least one node in the engine has been styled with an
 	// Exit transition, so depart/For must check leave instead of retiring
 	// directly.

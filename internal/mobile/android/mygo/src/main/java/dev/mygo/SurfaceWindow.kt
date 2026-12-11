@@ -593,7 +593,8 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
         }
 
         private fun key(code: Int, e: KeyEvent, down: Boolean): Boolean {
-            val name = keyNames[code] ?: e.unicodeChar.takeIf { it > 0 }?.let { String(Character.toChars(it)) } ?: return false
+            val keyChar = e.getUnicodeChar(e.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_META_MASK).inv())
+            val name = keyNames[code] ?: keyChar.takeIf { it > 0 }?.let { String(Character.toChars(it)) } ?: return false
             var mods = 0L
             if (e.isShiftPressed) mods = mods or 1
             if (e.isCtrlPressed) mods = mods or 2

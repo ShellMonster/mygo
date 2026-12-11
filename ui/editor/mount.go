@@ -735,6 +735,8 @@ func (ed *editor) rowKey(line int, g lineGeometry) uint64 {
 		h.color(s.bar)
 		h.bool(s.stripes)
 		h.str(s.sign)
+		h.color(s.edgeTop)
+		h.color(s.edgeBottom)
 		for _, w := range ed.o.decor.words(line) {
 			h.int(w.start)
 			h.int(w.end)

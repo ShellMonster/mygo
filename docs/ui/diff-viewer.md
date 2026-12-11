@@ -51,6 +51,20 @@ empty line after the final newline so typing can append lines.
 - `SplitPercent`: percentage of width for the old side in split layout (50%
   when 0). Users can drag the divider or move it with arrow keys while
   focused; save `diff.SplitPercent` to persist their preference.
+- `Connectors`: in split layout, widens the line between the sides into a
+  column where a band joins each change on the old side to its place on the
+  new one, as an IDE's diff does. Each side keeps its own height, with no
+  blank filler across from the lines the other adds, and both scroll
+  together by the same distance; a side lacking the lines of a change gets
+  a line across where they would go, leading to the band. The bands take the
+  colors of the lines at their ends, and `DiffBars` change bars give way to
+  them. Each side has its own separators, the new side's showing the bar
+  alone: a `RenderSeparator` gets those with `Blank` set. It does nothing in
+  unified layout and is off by default.
+- `SideMin`: the least width of each side in split layout, in DIPs, where
+  the app needs more than the gutter and 12 columns of text, as for cards
+  shown by a side's lines. The divider stops there, and so does the range
+  assistive technology reads.
 - `Inline`: `editor.DiffInlineWordAlt` (default, joins words 1 char apart),
   `DiffInlineWord`, `DiffInlineWordLine`, `DiffInlineChar`, or
   `DiffInlineNone`.
@@ -127,6 +141,14 @@ diff.Old.Reset(newOld)
 diff.New.Reset(newNew)
 diff.Refresh()
 ```
+
+A split view has one find: its bar is on the new side, and the old side
+follows its query and options. Matches on both sides light up, are counted
+together (`FindBar.Matches`) and stepped through together, the old side's
+first. Ctrl/Cmd+F with the keyboard on the old side opens the new side's
+bar, Find Next and Find Previous there step the same search from its caret,
+and closing the bar closes the search on both. Replace changes the new
+side's matches only, the old side being read-only.
 
 `ActiveSide`, `Cursor`, `CursorPos`, `CurrentHunk`, `Run`, `Find`,
 `FindQuery`, `SetFindQuery`, and `Focus` control the active side from toolbars
