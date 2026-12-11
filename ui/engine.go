@@ -694,9 +694,10 @@ type host interface {
 	updateAccessibility(t *platform.AccessTree)
 	post(fn func())
 	clipboard() clipboard
-	// now is the time; wakeAt has the engine's timers run at t.
+	// now is the time; wakeAt has the engine's timers run at t, and
+	// returns a function stopping that, nil where nothing is to stop.
 	now() time.Time
-	wakeAt(t time.Time)
+	wakeAt(t time.Time) (stop func())
 	// popupMenu shows m as the system's menu at (x, y), calling chosen
 	// with the ID of the item chosen, if one is; it reports whether the
 	// host has such menus.
@@ -1269,7 +1270,7 @@ func (e *engine) setTheme(t *Theme) {
 		if text {
 			bits |= dirtyText | dirtyLayout
 		}
-		if t.DisableAutoDimming != old.DisableAutoDimming {
+		if t.DisableAutoDimming != old.DisableAutoDimming || t.disabledOpacity() != old.disabledOpacity() {
 			// The opacity of what is disabled follows it (dimDisabled).
 			for i := 1; i < len(e.nodes); i++ {
 				if e.nodes[i].flags&(flagDisabled|flagRemoved) == flagDisabled {
@@ -1587,9 +1588,9 @@ func (el Element) Label[V StringValue](v V) Element {
 // Disabled turns the element off while v is true, with what is inside
 // it: they take no input and no focus, assistive technology reads them
 // as disabled, and their Disabled styles apply. The element shows at half
-// its opacity with what is inside it, unless its Disabled style sets an
-// opacity, DimDisabled(false) keeps it, or the theme's
-// DisableAutoDimming.
+// its opacity (the theme's DisabledOpacity) with what is inside it,
+// unless its Disabled style sets an opacity, DimDisabled(false) keeps it,
+// or the theme's DisableAutoDimming.
 func (el Element) Disabled[V BoolValue](v V) Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
@@ -2001,7 +2002,10 @@ func (el Element) Focus(options ...FocusOptions) {
 			return
 		}
 		moved := e.focused != id
-		e.setFocus(id, true)
+		// The ring shows as the last input left it, as the web's focus()
+		// shows it: after Tab or a key pressing a button, not after a
+		// press of the pointer, unless options say FocusVisible.
+		e.setFocus(id, e.focusVisible || len(options) > 0 && options[0].FocusVisible)
 		if moved && e.focused == id && e.pressed == 0 && (len(options) == 0 || !options[0].PreventScroll) {
 			e.revealFocus = true
 			e.wake()
@@ -2011,9 +2015,13 @@ func (el Element) Focus(options ...FocusOptions) {
 
 // FocusOptions say how Focus and AutoFocus give the focus, as the web's
 // FocusOptions: PreventScroll leaves the scroll containers around the
-// element where they are.
+// element where they are, and FocusVisible shows the focus ring, as Tab
+// would, also when the last input was the pointer: a focus moved by a
+// gamepad or a remote, which the app handles itself. The next press of
+// the pointer that moves the focus hides it.
 type FocusOptions struct {
 	PreventScroll bool
+	FocusVisible  bool
 }
 
 // Ref keeps the element in r, to reach it from elsewhere.
