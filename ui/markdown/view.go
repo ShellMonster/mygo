@@ -39,6 +39,12 @@ type Options struct {
 	Theme *Theme
 	// Extensions is the syntax read beyond CommonMark: Default when zero.
 	Extensions parser.Extensions
+	// PreserveLineBreaks shows a soft break within a paragraph as a line
+	// break rather than a space, as CommonMark reads it: the lines a
+	// chat's message was written in keep their own lines. The paragraphs
+	// of lists and quotes show them alike, and the text copied keeps
+	// them, the Markdown copied as hard breaks. The source is untouched.
+	PreserveLineBreaks bool
 
 	// OnLink, when set, handles a click on a link, given its destination.
 	// Without it, links to http, https and mailto addresses open in the
@@ -756,7 +762,7 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 		st.texts = append(st.texts, textRow{r, j})
 	}
 	fading := st.fade != nil && st.fade(max(b.End-1, b.Start)) < 1
-	if r.built && r.rev == b.Revision() && r.end == b.End && r.base == base && !r.para.fading && !fading && !b.Healed() && st.sameResolved(j, &r.para) {
+	if r.built && r.rev == b.Revision() && r.end == b.End && r.base == base && !r.para.fading && !fading && !b.Healed() && r.para.lines == st.o.PreserveLineBreaks && st.sameResolved(j, &r.para) {
 		return false
 	}
 	r.rev, r.end, r.base, r.built = b.Revision(), b.End, base, true
@@ -777,6 +783,7 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	if sb.resolvers != 0 {
 		sb.resolve = st.o.resolveInline
 	}
+	sb.lines = st.o.PreserveLineBreaks
 	sb.build(&r.para, base)
 	st.syncPieces(r)
 	if r.plain != nil {

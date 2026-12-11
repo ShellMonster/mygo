@@ -450,6 +450,13 @@ func (h *windowHost) event(ev platform.SurfaceEvent) bool {
 		h.requestFrame()
 		return false
 	case platform.SurfaceHidden, platform.SurfaceShown:
+		if ev.Kind == platform.SurfaceHidden {
+			// Input that came before, as the click or key that hid the
+			// window, draws as it shows again, as what changes out of
+			// sight does: a frame drawn now would only take a drawable
+			// as large as the window, which nobody sees (#3342).
+			h.inputDue = false
+		}
 		h.tellOccluded()
 		if ev.Kind == platform.SurfaceShown && h.held && !h.occluded() {
 			// What changed out of sight draws now.
@@ -818,9 +825,11 @@ func (h *windowHost) mount() {
 // capture renders the last frame in memory.
 func (h *windowHost) capture() (int, int, []byte) {
 	h.mount()
-	if h.last != nil && h.e.atlasesMoved() {
+	if h.last != nil && (h.e.atlasesMoved() || h.e.atlasesWritten()) {
 		// Another window made room in the glyph atlases since the last
-		// frame painted: its glyphs are elsewhere now (#1920).
+		// frame painted, so its glyphs are elsewhere now (#1920), or drew
+		// in them, maybe over the masks the frame drew for the first time
+		// (#750). A capture is rare: paint the frame again.
 		h.e.markAll(dirtyPaint)
 	}
 	if h.last == nil || h.e.dirty() {

@@ -591,6 +591,7 @@ func devConfig(c *Config) *Config {
 	d.Name += " Dev"
 	d.Identifier += ".dev"
 	d.MacOS.Extensions = nil
+	d.Android.dev = true
 	if d.Slug != "" {
 		d.Slug += "-dev"
 	}

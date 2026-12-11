@@ -99,7 +99,7 @@ What every app has, whether its windows show native UI or web pages.
   forms, MyGo's own strings, and pseudo locales to test layouts.
 - [Desktop APIs](native.md): dialogs, notifications, the clipboard, the
   shell, displays, dark mode, power, the network status, secrets, watching
-  files and global shortcuts.
+  files and global shortcuts, and testing the app's calls of them.
 - [Native modules](native-modules.md) (experimental): Go interfaces implemented in
   Swift, Kotlin, Rust or Zig, without cgo, for the frameworks and views of
   macOS, iOS and Android, Rust crates and Zig and C libraries, which the
@@ -175,6 +175,8 @@ components, from buttons to tables.
   one standard layout.
 - [Loading](plugins/loading.md): loading.dev's 29 loading indicators for
   native UI.
+- [Lottie](plugins/lottie.md): Lottie animations for native UI, a subset
+  of Lottie JSON that MyGo draws and plays.
 - [SF Symbols](plugins/sfsymbols.md): Apple's SF Symbols for native UI on
   macOS, drawn by the system.
 - [Automation](plugins/automation.md): drive a running app from another

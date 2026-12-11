@@ -139,10 +139,27 @@ Associated Domains, and the host an `apple-app-site-association` file.
 takes its subdomains, `example.com/s` only that path), and each host serves
 `/.well-known/assetlinks.json` naming the app and its signing key.
 
+**Plain http**: Android refuses http in web views and requests before
+Android 16, as iOS does without an exception in `infoPlist`.
+`android.cleartextLocalhost` allows it to `localhost`, `127.0.0.1` and `::1`
+only, for a server of the app's own on the loopback, as a sidecar's; every
+other host stays https only. For what the app's Go code serves, a
+[`Protocol.Handle`](../frontend.md#custom-protocols) is the better route: same origin, no
+port. `mygo dev -platform android` builds always allow the loopback and the
+dev server's host, and release builds don't unless the app asks.
+
 **Android's icon**: `android.adaptiveIcon` is the launcher icon of Android 8.0
 and later, a PNG of 432×432 or more over a color. Launchers crop to the middle
 72/108 of it and may move it, so keep what matters there. `icon` stays what
 older systems show.
+
+Set `ios.darkIcon` or `ios.tintedIcon` to add Home Screen appearances
+on iOS and iPadOS 18 or later. Both are optional PNG paths relative to
+the project, alongside the default `icon` (or `resources/icon.png`).
+MyGo scales them to 1024×1024 and keeps their transparency. Use a
+transparent background for the dark icon and grayscale artwork for the
+tinted icon. Older systems show the default icon. `mygo dev` watches
+the files for changes. [Apple’s asset catalog guide](https://developer.apple.com/documentation/xcode/configuring-your-app-icon)
 
 **Launch screens**: `ios.launchScreen` is a color, an image centered on it, or
 both, with no storyboard: the CLI compiles them into the app's asset catalog
