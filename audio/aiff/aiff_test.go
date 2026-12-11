@@ -122,6 +122,11 @@ func TestAIFCCodecs(t *testing.T) {
 		want  []float32
 	}{
 		{"NONE", 16, bytesForBE([]int32{-32768, 16384}, 2), []float32{-1, 0.5}},
+		{"twos", 8, bytesForBE([]int32{-128, 64}, 1), []float32{-1, 0.5}},
+		{"twos", 16, bytesForBE([]int32{-32768, 16384}, 2), []float32{-1, 0.5}},
+		{"in24", 24, bytesForBE([]int32{-8388608, 4194304}, 3), []float32{-1, 0.5}},
+		{"in32", 32, bytesForBE([]int32{math.MinInt32, 1073741824}, 4), []float32{-1, 0.5}},
+		{"raw ", 8, []byte{0, 192}, []float32{-1, 0.5}},
 		{"sowt", 16, bytesForLE([]int32{-32768, 16384}, 2), []float32{-1, 0.5}},
 		{"sowt", 24, bytesForLE([]int32{-8388608, 4194304}, 3), []float32{-1, 0.5}},
 		{"sowt", 32, bytesForLE([]int32{math.MinInt32, 1073741824}, 4), []float32{-1, 0.5}},
@@ -183,11 +188,17 @@ func TestErrorsAndNonAIFFDetection(t *testing.T) {
 	if _, name, err := audio.NewDecoder(bytes.NewReader(nonAIFF)); !errors.Is(err, audio.ErrFormat) || name != "" {
 		t.Fatalf("non-AIFF FORM detected as %q, %v", name, err)
 	}
-	for _, codec := range []string{"ulaw", "MAC3"} {
-		b := makeAIFF("AIFC", 1, 16, 44100, 0, codec, nil, 0)
+	for _, c := range []struct {
+		codec string
+		bits  int
+	}{{"ulaw", 16}, {"MAC3", 16}, {"ima4", 0}} { // Apple writes ima4 with no sample size
+		b := makeAIFF("AIFC", 1, c.bits, 44100, 0, c.codec, nil, 0)
 		if _, err := NewDecoder(bytes.NewReader(b)); err == nil || !bytes.Contains([]byte(err.Error()), []byte("unsupported")) {
-			t.Errorf("codec %q error = %v", codec, err)
+			t.Errorf("codec %q error = %v", c.codec, err)
 		}
+	}
+	if _, err := NewDecoder(bytes.NewReader(makeAIFF("AIFC", 1, 16, 44100, 0, "raw ", nil, 0))); err == nil {
+		t.Error("16-bit raw accepted")
 	}
 	valid := makeAIFF("AIFF", 1, 16, 44100, 1, "", []byte{0, 0}, 0)
 	cases := []struct {

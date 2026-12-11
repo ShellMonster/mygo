@@ -42,6 +42,7 @@ type decoder struct {
 	bytes     int
 	kind      encodingKind
 	little    bool
+	unsigned  bool // 8-bit offset binary, AIFF-C's "raw "
 	length    int64
 	pos       int64
 	buf       []byte
@@ -118,6 +119,26 @@ func NewDecoder(r io.ReadSeeker) (audio.Decoder, error) {
 			if _, err := io.ReadFull(r, comm[:need]); err != nil {
 				return nil, errInvalid
 			}
+			d.kind = encodingPCM
+			d.little, d.unsigned = false, false
+			if isAIFC {
+				// Apple's own writers name big-endian PCM "twos", "in24"
+				// and "in32" rather than "NONE", and unsigned 8-bit "raw ".
+				codec := string(comm[18:22])
+				switch codec {
+				case "NONE", "twos", "in24", "in32":
+				case "sowt":
+					d.little = true
+				case "raw ":
+					d.unsigned = true
+				case "fl32", "FL32":
+					d.kind = encodingFloat32
+				case "fl64", "FL64":
+					d.kind = encodingFloat64
+				default:
+					return nil, fmt.Errorf("audio/aiff: compressed AIFC codec %q is unsupported", codec)
+				}
+			}
 			nch := int(int16(binary.BigEndian.Uint16(comm[0:2])))
 			if nch <= 0 {
 				return nil, errors.New("audio/aiff: COMM has no channels")
@@ -132,26 +153,13 @@ func NewDecoder(r io.ReadSeeker) (audio.Decoder, error) {
 			}
 			d.channels, d.bits, d.rate = nch, bits, rate
 			frames = binary.BigEndian.Uint32(comm[2:6])
-			d.kind = encodingPCM
-			d.little = false
-			if isAIFC {
-				codec := string(comm[18:22])
-				switch codec {
-				case "NONE":
-				case "sowt":
-					d.little = true
-				case "fl32", "FL32":
-					d.kind = encodingFloat32
-				case "fl64", "FL64":
-					d.kind = encodingFloat64
-				default:
-					return nil, fmt.Errorf("audio/aiff: compressed AIFC codec %q is unsupported", codec)
-				}
-			}
 			switch d.kind {
 			case encodingPCM:
 				if bits != 8 && bits != 16 && bits != 24 && bits != 32 {
 					return nil, fmt.Errorf("audio/aiff: unsupported PCM sample size %d", bits)
+				}
+				if d.unsigned && bits != 8 {
+					return nil, fmt.Errorf("audio/aiff: raw sample size is %d", bits)
 				}
 				d.bytes = bits / 8
 			case encodingFloat32:
@@ -304,6 +312,9 @@ func (d *decoder) sample(b []byte) float32 {
 	}
 	switch d.bits {
 	case 8:
+		if d.unsigned {
+			return (float32(b[0]) - 128) / (1 << 7)
+		}
 		return float32(int8(b[0])) / (1 << 7)
 	case 16:
 		var u uint16
