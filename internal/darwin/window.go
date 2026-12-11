@@ -101,6 +101,11 @@ type window struct {
 	// was miniaturized, which it then no longer shows as (IsVisible),
 	// until it shows or deminiaturizes again.
 	hidMiniaturized bool
+	// orderedOut tells that Hide ordered the window out, until it is
+	// ordered in again (orderWindowRelativeTo): its surface shows
+	// nothing from then on, though AppKit tells so (occlusionState) only
+	// some time after.
+	orderedOut bool
 	// hideAfterFullScreen tells that Hide waits for the window to leave
 	// full screen to order it out, which in full screen would leave its
 	// Space empty; enteringFullScreen that it is on its way in, when
@@ -1439,7 +1444,7 @@ func (w *window) Hide() {
 	}
 	if w.modalToFlyout() {
 		w.leaveFlyout()
-		send(w.win, "orderOut:", 0)
+		w.orderOutUnseen()
 		return
 	}
 	if w.IsFullScreen() {
@@ -1461,8 +1466,22 @@ func (w *window) orderOutHidden() {
 	w.hidMiniaturized = w.IsMinimized()
 	// Attached, AppKit would show it again with its parent.
 	w.detach()
-	send(w.win, "orderOut:", 0)
+	w.orderOutUnseen()
 	w.hideChildren()
+}
+
+// orderOutUnseen orders the window out for Hide, and has its surface
+// tell at once that nothing of it shows. AppKit updates occlusionState
+// some time after, and the frames asked for until then, as by the click
+// or key that hid the window, would draw into a drawable as large as the
+// window, which nobody sees and which stays as the layer's contents while
+// the window is hidden, as a menu bar app's main window is (#3342).
+func (w *window) orderOutUnseen() {
+	w.orderedOut = true
+	send(w.win, "orderOut:", 0)
+	if s := w.surface; s != nil {
+		s.send(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
+	}
 }
 
 // hideLeftFullScreen orders out a window that Hide asked to hide while it
@@ -2223,6 +2242,15 @@ func (w *window) SetAudioMuted(v bool) {
 func (w *window) IsAudioMuted() bool {
 	return w.canMute() && uintptr(send(w.web, "_mediaMutedState"))&wkMediaAudioMuted != 0
 }
+
+// SetMemoryTarget does nothing: WKWebView has no memory target for a
+// page, WebKit trims its memory as the system asks.
+func (w *window) SetMemoryTarget(platform.MemoryTarget) {}
+
+// Suspend can't: WKWebView has no API to suspend a page.
+func (w *window) Suspend(cb func(error)) { cb(platform.ErrUnsupported) }
+func (w *window) Resume()                {}
+func (w *window) IsSuspended() bool      { return false }
 
 // captureKeys are the properties of WKWebView that tell the page's
 // capture, by platform.CaptureKind: the camera's and the microphone's

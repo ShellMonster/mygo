@@ -69,7 +69,7 @@ func TestMobileConfigValidate(t *testing.T) {
 	writeBytes(t, filepath.Join(dir, jsonConfig), []byte(`{
 		"ios": {"associatedDomains": ["example.com", "webcredentials:example.com", "applinks:*.example.com?mode=developer"],
 			"launchScreen": {"background": "#102030"}, "backgroundModes": ["audio"]},
-		"android": {"appLinks": ["example.com", "*.example.org", "example.net/s", "example.net/open/app"], "splash": "#fff", "launcherAlias": "com.example.old.MainActivity",
+		"android": {"appLinks": ["example.com", "*.example.org", "example.net/s", "example.net/open/app"], "splash": "#fff", "launcherAlias": "com.example.old.MainActivity", "cleartextLocalhost": true,
 			"adaptiveIcon": {"foreground": "fg.png", "background": "#102030"}}
 	}`))
 	if _, err := loadConfig(dir); err != nil {
@@ -99,6 +99,57 @@ func TestAndroidManifestOfConfig(t *testing.T) {
 	c.Android.Splash = "#102030"
 	if m := string(androidManifest(c, nil)); !strings.Contains(m, `android:theme="@style/`+androidSplashTheme+`"`) {
 		t.Errorf("no splash theme:\n%s", m)
+	}
+	// Plain http stays refused unless the app asks for the loopback.
+	if strings.Contains(m, "networkSecurityConfig") {
+		t.Errorf("a network security configuration without cleartextLocalhost:\n%s", m)
+	}
+	c.Android.CleartextLocalhost = true
+	if m := string(androidManifest(c, nil)); !strings.Contains(m, `android:networkSecurityConfig="@xml/`+androidNetworkSecurity+`"`) {
+		t.Errorf("no network security configuration:\n%s", m)
+	}
+}
+
+// Release builds reach the loopback over plain http only when asked;
+// development builds always do, and the dev server's host too.
+func TestAndroidCleartextHosts(t *testing.T) {
+	loopback := []string{"localhost", "127.0.0.1", "::1"}
+	for _, tc := range []struct {
+		name   string
+		a      Android
+		devURL string
+		want   []string
+	}{
+		{"release", Android{}, "http://192.168.1.5:5173", nil},
+		{"release, loopback", Android{CleartextLocalhost: true}, "http://192.168.1.5:5173", loopback},
+		{"dev, no dev server", Android{dev: true}, "", loopback},
+		{"dev, local dev server", Android{dev: true}, "http://localhost:5173", loopback},
+		{"dev, dev server on the network", Android{dev: true}, "http://192.168.1.5:5173", append(loopback, "192.168.1.5")},
+		{"dev, https dev server", Android{dev: true}, "https://dev.example.com", loopback},
+	} {
+		if got := tc.a.cleartextHosts(tc.devURL); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if !devConfig(&Config{}).Android.dev {
+		t.Error("the development build's configuration is not dev")
+	}
+}
+
+func TestAndroidNetworkSecurity(t *testing.T) {
+	res := t.TempDir()
+	if err := writeAndroidNetworkSecurity(res, []string{"localhost", "::1"}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(res, "xml", androidNetworkSecurity+".xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<domain-config cleartextTrafficPermitted="true">`,
+		`<domain includeSubdomains="false">localhost</domain>`, `<domain includeSubdomains="false">::1</domain>`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("no %s in:\n%s", want, b)
+		}
 	}
 }
 

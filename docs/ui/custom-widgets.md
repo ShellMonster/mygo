@@ -219,7 +219,7 @@ A base of one element returns it; a base of several returns its parts
 | `CheckboxBase(checked)`, `CheckboxStateBase(state)`, `SwitchBase(on)` | the box, `Checked` while on; `CheckboxStateBase` can be mixed (`CheckOff`, `CheckOn`, `CheckMixed`) |
 | `SliderBase(value, lo, hi, options)` | the slider, set by the pointer and the keys, across or up (`SliderOptions{Orientation, Step, LargeStep}`); draw it from `value` |
 | `TextInputBase(value)`, `TextAreaBase(value)` | the field, editing as `TextInput` and `TextArea` do |
-| `TabsBase(selected)` | `List`, and `Tab()` for each tab |
+| `TabsBase(selected)` | `List`, and `Tab()` for each tab; `Reorder(move)` and `OnClose(close)` let the user drag and close them, with a `CloseButton()` in each |
 | `SegmentedBase(selected)` | `Group`, and `Segment()` for each segment |
 | `CollapsibleBase(open)` | `Trigger`, and `Panel(fn)` |
 | `AccordionBase()` | `Root`, and `Item(open)` for each section's `Trigger` and `Panel` |

@@ -314,6 +314,10 @@ type IOS struct {
 	// needs the capability Associated Domains, and each host an
 	// apple-app-site-association file.
 	AssociatedDomains []string `json:"associatedDomains"`
+	// DarkIcon and TintedIcon are optional PNGs for the iOS 18 and later
+	// Home Screen. They use icon as the default appearance.
+	DarkIcon   string `json:"darkIcon"`
+	TintedIcon string `json:"tintedIcon"`
 	// LaunchScreen is what the system shows while the app starts (default:
 	// the system background).
 	LaunchScreen *IOSLaunchScreen `json:"launchScreen"`
@@ -379,6 +383,16 @@ type Android struct {
 	// takes its subdomains; "example.com/s" only that path, leaving the
 	// host's other pages to the browser.
 	AppLinks []string `json:"appLinks"`
+	// CleartextLocalhost lets the app's web views and requests reach
+	// localhost, 127.0.0.1 and ::1 over plain http, which Android refuses
+	// otherwise before Android 16: for a server of the app's own on the
+	// loopback, as a sidecar's. Every other host stays https only.
+	// Development builds always have it, and the dev server's host too.
+	CleartextLocalhost bool `json:"cleartextLocalhost"`
+
+	// dev is set on development builds' configuration, which reach the dev
+	// server over plain http.
+	dev bool
 	// AdaptiveIcon is the launcher icon of Android 8.0 and later, which the
 	// launcher masks and moves. Without it, launchers show icon as it is.
 	AdaptiveIcon *AndroidAdaptiveIcon `json:"adaptiveIcon"`
@@ -642,6 +656,9 @@ func (c *Config) validate() error {
 // validateMobile checks the sections of phones, which say what the stores
 // and the systems would refuse only much later.
 func (c *Config) validateMobile() error {
+	if c.Icon == "" && (c.IOS.DarkIcon != "" || c.IOS.TintedIcon != "") {
+		return errors.New("ios.darkIcon and ios.tintedIcon need a default icon (icon or resources/icon.png)")
+	}
 	for _, d := range c.IOS.AssociatedDomains {
 		// A value with a service keeps it; its host may name a mode, as
 		// applinks:example.com?mode=developer.
