@@ -251,7 +251,7 @@ func (ed *editor) prepare(f *frame) {
 		i := sort.Search(len(m), func(i int) bool { return m[i].end >= a })
 		j := sort.Search(len(m), func(i int) bool { return m[i].start > z })
 		f.matches = m[i:j]
-		if ed.find.current < len(m) {
+		if ed.find.current < len(m) && ed.find.ownsCurrent() {
 			f.current = m[ed.find.current]
 		}
 	}

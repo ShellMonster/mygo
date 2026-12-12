@@ -127,6 +127,11 @@ public struct ThemeReply {
     public var reduceTransparency: Bool = false
     public var increaseContrast: Bool = false
     public var textScale: Double = 0
+    public var touchSlop: Double = 0
+    public var pagingTouchSlop: Double = 0
+    public var longPressTimeout: Int = 0
+    public var minimumFling: Double = 0
+    public var maximumFling: Double = 0
     public init() {}
     func encode(_ w: inout WireWriter) {
         w.bool(dark)
@@ -135,6 +140,11 @@ public struct ThemeReply {
         w.bool(reduceTransparency)
         w.bool(increaseContrast)
         w.float(textScale)
+        w.float(touchSlop)
+        w.float(pagingTouchSlop)
+        w.int(longPressTimeout)
+        w.float(minimumFling)
+        w.float(maximumFling)
     }
 }
 
@@ -730,6 +740,7 @@ public struct NotifyCall {
     public var body: String = ""
     public var group: String = ""
     public var silent: Bool = false
+    public var level: Int = 0
     public init() {}
     init(_ r: inout WireReader) {
         req = r.int()
@@ -739,6 +750,7 @@ public struct NotifyCall {
         body = r.string()
         group = r.string()
         silent = r.bool()
+        level = r.int()
     }
 }
 
@@ -755,6 +767,16 @@ public struct KeepAwakeCall {
     public init() {}
     init(_ r: inout WireReader) {
         on = r.bool()
+    }
+}
+
+public struct KeepRunningCall {
+    public var on: Bool = false
+    public var reason: String = ""
+    public init() {}
+    init(_ r: inout WireReader) {
+        on = r.bool()
+        reason = r.string()
     }
 }
 
@@ -1334,13 +1356,63 @@ public struct SetTitleScrollCall {
     }
 }
 
+public struct PictureInPictureCall {
+    public var id: Int = 0
+    public var player: Int = 0
+    public var x: Double = 0
+    public var y: Double = 0
+    public var width: Double = 0
+    public var height: Double = 0
+    public var auto: Bool = false
+    public init() {}
+    init(_ r: inout WireReader) {
+        id = r.int()
+        player = r.int()
+        x = r.float()
+        y = r.float()
+        width = r.float()
+        height = r.float()
+        auto = r.bool()
+    }
+}
+
+public struct ReleasePictureInPictureCall {
+    public var player: Int = 0
+    public init() {}
+    init(_ r: inout WireReader) {
+        player = r.int()
+    }
+}
+
+public struct ReleasePictureInPictureReply {
+    public init() {}
+    func encode(_ w: inout WireWriter) {
+    }
+}
+
+public struct TogglePictureInPictureCall {
+    public var player: Int = 0
+    public init() {}
+    init(_ r: inout WireReader) {
+        player = r.int()
+    }
+}
+
+public struct PictureInPictureRestoredCall {
+    public var player: Int = 0
+    public init() {}
+    init(_ r: inout WireReader) {
+        player = r.int()
+    }
+}
+
 /// The calls Go makes of the host, on the main thread.
 public protocol HostCalls: AnyObject {
     /// the app's bundle and the system's settings, asked once at start
     func appInfo() -> AppInfoReply
     /// the name of the system's time zone; any thread
     func timeZone() -> TimeZoneReply
-    /// the appearance and the accessibility preferences
+    /// the appearance, the accessibility preferences, and the thresholds of touch gestures where the system has its own (Android's ViewConfiguration), in DIPs, DIPs a second and milliseconds, 0 for MyGo's
     func theme() -> ThemeReply
     /// the appearance the app asks for: "light", "dark" or "system"
     func setAppearance(_ c: SetAppearanceCall)
@@ -1414,6 +1486,8 @@ public protocol HostCalls: AnyObject {
     func removeAllNotifications()
     /// keeps the screen on while the app shows
     func keepAwake(_ c: KeepAwakeCall)
+    /// keeps the app running a while in the background, for work the user started (Power.KeepRunning): iOS's background task, Android's short foreground service with Reason in its notification; On is false once the last hold is released
+    func keepRunning(_ c: KeepRunningCall)
     func networkStatus() -> NetworkStatusReply
     /// starts NetworkChanged
     func watchNetwork()
@@ -1483,6 +1557,14 @@ public protocol HostCalls: AnyObject {
     func setSheetDetent(_ c: SetSheetDetentCall)
     /// updates the host navigation bar's scroll offset for large title collapse
     func setTitleScroll(_ c: SetTitleScrollCall)
+    /// readies picture in picture for Player, the AVPlayer of a video window ID shows at X, Y, Width, Height, auto-starting in the background when Auto
+    func pictureInPicture(_ c: PictureInPictureCall)
+    /// stops and forgets Player's picture in picture; Go waits for it before it releases Player, which an earlier PictureInPicture still in the queue takes
+    func releasePictureInPicture(_ c: ReleasePictureInPictureCall) -> ReleasePictureInPictureReply
+    /// moves Player's video into or out of picture in picture
+    func togglePictureInPicture(_ c: TogglePictureInPictureCall)
+    /// the app shows Player's video again: the system may finish restoring it
+    func pictureInPictureRestored(_ c: PictureInPictureRestoredCall)
 }
 
 /// Runs a call on h and encodes its reply, nil for a call not waited for.
@@ -1656,118 +1738,133 @@ public func dispatchCall(_ h: HostCalls, _ buf: UnsafeRawBufferPointer) -> [UInt
         h.keepAwake(KeepAwakeCall(&r))
         return nil
     case 56:
+        h.keepRunning(KeepRunningCall(&r))
+        return nil
+    case 57:
         h.networkStatus().encode(&w)
         return w.buf
-    case 57:
+    case 58:
         h.watchNetwork()
         return nil
-    case 58:
+    case 59:
         h.battery().encode(&w)
         return w.buf
-    case 59:
+    case 60:
         h.setSystemBars(SetSystemBarsCall(&r))
         return nil
-    case 60:
+    case 61:
         h.setOrientations(SetOrientationsCall(&r))
         return nil
-    case 61:
+    case 62:
         h.share(ShareCall(&r))
         return nil
-    case 62:
+    case 63:
         h.saveFile(SaveFileCall(&r))
         return nil
-    case 63:
+    case 64:
         h.clipboardImage().encode(&w)
         return w.buf
-    case 64:
+    case 65:
         h.setClipboardImage(SetClipboardImageCall(&r))
         return nil
-    case 65:
+    case 66:
         h.popupMenu(PopupMenuCall(&r))
         return nil
-    case 66:
+    case 67:
         h.setBarItems(SetBarItemsCall(&r))
         return nil
-    case 67:
+    case 68:
         h.pluginCall(PluginCallCall(&r))
         return nil
-    case 68:
+    case 69:
         h.audioOpen(AudioOpenCall(&r)).encode(&w)
         return w.buf
-    case 69:
+    case 70:
         h.audioWrite(AudioWriteCall(&r)).encode(&w)
         return w.buf
-    case 70:
+    case 71:
         h.audioClose().encode(&w)
         return w.buf
-    case 71:
+    case 72:
         h.haptic(HapticCall(&r))
         return nil
-    case 72:
+    case 73:
         h.requestFrame(RequestFrameCall(&r))
         return nil
-    case 73:
+    case 74:
         h.setTextInput(SetTextInputCall(&r))
         return nil
-    case 74:
+    case 75:
         h.setCursor(SetCursorCall(&r))
         return nil
-    case 75:
+    case 76:
         h.accessibilityChanged(AccessibilityChangedCall(&r))
         return nil
-    case 76:
+    case 77:
         h.announce(AnnounceCall(&r))
         return nil
-    case 77:
+    case 78:
         h.showMenu(ShowMenuCall(&r))
         return nil
-    case 78:
+    case 79:
         h.hideMenu(HideMenuCall(&r))
         return nil
-    case 79:
+    case 80:
         h.setBackAvailable(SetBackAvailableCall(&r))
         return nil
-    case 80:
+    case 81:
         h.showMagnifier(ShowMagnifierCall(&r))
         return nil
-    case 81:
+    case 82:
         h.hideMagnifier(HideMagnifierCall(&r))
         return nil
-    case 82:
+    case 83:
         h.textMetrics(TextMetricsCall(&r)).encode(&w)
         return w.buf
-    case 83:
+    case 84:
         h.measureText(MeasureTextCall(&r)).encode(&w)
         return w.buf
-    case 84:
+    case 85:
         h.textAdvances(TextAdvancesCall(&r)).encode(&w)
         return w.buf
-    case 85:
+    case 86:
         h.measureTextRun(MeasureTextRunCall(&r)).encode(&w)
         return w.buf
-    case 86:
+    case 87:
         h.drawText(DrawTextCall(&r)).encode(&w)
         return w.buf
-    case 87:
+    case 88:
         h.registerFont(RegisterFontCall(&r)).encode(&w)
         return w.buf
-    case 88:
+    case 89:
         h.setFrameRate(SetFrameRateCall(&r))
         return nil
-    case 89:
+    case 90:
         h.setTabTitle(SetTabTitleCall(&r))
         return nil
-    case 90:
+    case 91:
         h.presentSheet(PresentSheetCall(&r))
         return nil
-    case 91:
+    case 92:
         h.dismissSheet(DismissSheetCall(&r))
         return nil
-    case 92:
+    case 93:
         h.setSheetDetent(SetSheetDetentCall(&r))
         return nil
-    case 93:
+    case 94:
         h.setTitleScroll(SetTitleScrollCall(&r))
+        return nil
+    case 95:
+        h.pictureInPicture(PictureInPictureCall(&r))
+        return nil
+    case 96:
+        h.releasePictureInPicture(ReleasePictureInPictureCall(&r)).encode(&w)
+        return w.buf
+    case 97:
+        h.togglePictureInPicture(TogglePictureInPictureCall(&r))
+        return nil
+    case 98:
+        h.pictureInPictureRestored(PictureInPictureRestoredCall(&r))
         return nil
     default:
         return nil
@@ -2307,6 +2404,21 @@ public enum Event {
         w.float(x)
         w.float(y)
         w.float(dy)
+        return w.buf
+    }
+    /// Player's video went into or out of picture in picture
+    public static func pictureInPictureChanged(player: Int, active: Bool) -> [UInt8] {
+        var w = WireWriter()
+        w.uvarint(66)
+        w.int(player)
+        w.bool(active)
+        return w.buf
+    }
+    /// the user asked for Player's video back from picture in picture; the host completes it on PictureInPictureRestored
+    public static func pictureInPictureRestore(player: Int) -> [UInt8] {
+        var w = WireWriter()
+        w.uvarint(67)
+        w.int(player)
         return w.buf
     }
 }

@@ -76,6 +76,7 @@ const (
 	devCreateRasterizerState    = 22
 	devCreateSamplerState       = 23
 	devCreateQuery              = 24
+	devGetFeatureLevel          = 37
 
 	// ID3D11DeviceContext
 	viewGetResource            = 7 // ID3D11View
@@ -324,6 +325,9 @@ type Renderer struct {
 	rtv       uintptr
 	w, h      int  // the size drawn, which the swap chain shows
 	warp      bool // the device is WARP, Windows' software rasterizer
+	// maxTexture is the most pixels a side of the device's textures:
+	// 16,384 at feature level 11_0, 8,192 at 10_x.
+	maxTexture int
 
 	// composed tells that the swap chain shows on the window through
 	// DirectComposition, with its alpha, as the content of visual, the
@@ -985,29 +989,31 @@ func (r *Renderer) imageView(img *scene.Image) uintptr {
 		delete(r.images, img.ID())
 		t = nil
 	}
+	// An image larger than textures can be goes to a smaller one.
+	w, h := gpu.TextureSize(img.W, img.H, r.maxTexture)
 	if t == nil {
-		pix := img.Pixels()
+		pix := gpu.TexturePixels(img, w, h)
 		if pix == nil {
 			return 0
 		}
 		t = &texture{source: weak.Make(img)}
-		if err := r.newTexture(t, img.W, img.H, formatR8G8B8A8Unorm, pix, 4); err != nil {
+		if err := r.newTexture(t, w, h, formatR8G8B8A8Unorm, pix, 4); err != nil {
 			return 0
 		}
 		t.ver = img.Version()
 		r.images[img.ID()] = t
 		img.Uploaded()
-	} else if t.w != img.W || t.h != img.H {
-		if pix := img.Pixels(); pix != nil {
-			if err := r.newTexture(t, img.W, img.H, formatR8G8B8A8Unorm, pix, 4); err != nil {
+	} else if t.w != w || t.h != h {
+		if pix := gpu.TexturePixels(img, w, h); pix != nil {
+			if err := r.newTexture(t, w, h, formatR8G8B8A8Unorm, pix, 4); err != nil {
 				return 0
 			}
 			t.ver = img.Version()
 			img.Uploaded()
 		}
 	} else if t.ver != img.Version() {
-		if pix := img.Pixels(); pix != nil {
-			call(r.ctx, ctxUpdateSubresource, t.tex, 0, 0, uintptr(unsafe.Pointer(&pix[0])), uintptr(img.W*4), 0)
+		if pix := gpu.TexturePixels(img, w, h); pix != nil {
+			call(r.ctx, ctxUpdateSubresource, t.tex, 0, 0, uintptr(unsafe.Pointer(&pix[0])), uintptr(w*4), 0)
 			t.ver = img.Version()
 			img.Uploaded()
 		}
@@ -1217,6 +1223,9 @@ func (r *Renderer) drawCanvases(s *scene.Scene) (err error) {
 }
 
 func (r *Renderer) drawCanvas(c *scene.Image) error {
+	if c.W > r.maxTexture || c.H > r.maxTexture {
+		return nil // larger than textures can be: it shows nothing
+	}
 	if r.canvases == nil {
 		r.canvases = map[uint64]*canvasTexture{}
 	}
@@ -1642,6 +1651,9 @@ func (r *Renderer) syncStops(b *gpu.Builder) error {
 // internal/raster computes it, and returns its view, or 0. drawScene sets
 // again the state its passes change.
 func (r *Renderer) blurImage(img *scene.Image, bk scene.Backdrop) uintptr {
+	if img.W > r.maxTexture || img.H > r.maxTexture {
+		return 0 // its texture is smaller than bk's pixels say
+	}
 	src := r.imageView(img)
 	w, h := bk.Size()
 	if src == 0 || w <= 0 || h <= 0 {
@@ -1903,6 +1915,20 @@ const (
 // a pixel, follow each other as fast as the main thread draws them.
 func (r *Renderer) waitRefresh() {
 	r.awaitDisplay(minRefresh, maxRefresh)
+}
+
+// SkipFrame tells that a frame the display paces changed nothing, and was
+// not rendered, as the toolkit's frames are when a frame loop changes
+// nothing it shows: the next frame waits for the display's next refresh,
+// as one following a frame rendered that changed nothing does (Render),
+// rather than follow at once (#3359).
+func (r *Renderer) SkipFrame() {
+	if r.pending || r.aside != "" || r.presentsUncapped() {
+		// The next frame waits for this one's present or the call made
+		// aside, or, uncapped, follows at once.
+		return
+	}
+	r.waitRefresh()
 }
 
 // waitComposed has the frame following one presented with sync interval 0 wait
