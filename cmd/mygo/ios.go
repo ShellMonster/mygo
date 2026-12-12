@@ -306,10 +306,46 @@ func (t *iosToolchain) infoPlist(c *Config, exe string) (map[string]any, error) 
 		}
 		m["CFBundleURLTypes"] = []any{map[string]any{"CFBundleURLName": c.Identifier, "CFBundleURLSchemes": schemes}}
 	}
+	if docs := mobileDocumentTypes(c.FileAssociations); len(docs) > 0 {
+		m["CFBundleDocumentTypes"] = docs
+		m["LSSupportsOpeningDocumentsInPlace"] = true
+	}
 	if c.Copyright != "" {
 		m["NSHumanReadableCopyright"] = c.Copyright
 	}
 	return m, nil
+}
+
+func mobileDocumentTypes(associations []FileAssociation) []any {
+	var docs []any
+	for _, fa := range associations {
+		if len(fa.Ext) == 0 {
+			continue
+		}
+		role := fa.Role
+		if role == "" {
+			role = "Editor"
+		}
+		name := fa.Name
+		if name == "" {
+			name = strings.ToUpper(fa.Ext[0]) + " file"
+		}
+		exts := make([]any, len(fa.Ext))
+		for i, ext := range fa.Ext {
+			exts[i] = ext
+		}
+		doc := map[string]any{
+			"CFBundleTypeName":       name,
+			"CFBundleTypeRole":       role,
+			"LSHandlerRank":          "Default",
+			"CFBundleTypeExtensions": exts,
+		}
+		if fa.MimeType != "" {
+			doc["CFBundleTypeMIMETypes"] = []any{fa.MimeType}
+		}
+		docs = append(docs, doc)
+	}
+	return docs
 }
 
 func stringsContain(list []string, s string) bool {

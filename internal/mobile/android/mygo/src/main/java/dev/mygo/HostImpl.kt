@@ -64,6 +64,8 @@ object HostImpl : HostCalls {
     /** Whether Android made the Activity again after ending the process. */
     var restoring = false
 
+    private val sharedFilesLock = Any()
+
     // What covers the screen's edges, in pixels: the system's bars and
     // the cutout, and the keyboard.
     var bars = androidx.core.graphics.Insets.NONE
@@ -242,6 +244,126 @@ object HostImpl : HostCalls {
             generateSequence(w.view) { it.parent as? View }.takeWhile { it !== root }.all { it.visibility == View.VISIBLE }
         }
         drew = shown.isNotEmpty() && shown.all { it is WebWindow && it.pageShown }
+    }
+
+    /** Opens a launch or share intent, copying provider-backed files first. */
+    fun openIntent(intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return
+                when (uri.scheme?.lowercase(Locale.ROOT)) {
+                    "content", "file" -> openFilesFromUris(listOf(uri))
+                    else -> Go.send(Event.openURLs(listOf(uri.toString())))
+                }
+            }
+            Intent.ACTION_SEND -> {
+                val uri = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                }
+                val uris = if (uri != null) listOf(uri) else clipDataUris(intent)
+                if (uris.isNotEmpty()) openFilesFromUris(uris)
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                }
+                val files = uris?.let(::uniqueUris)?.takeIf { it.isNotEmpty() } ?: clipDataUris(intent)
+                if (files.isNotEmpty()) openFilesFromUris(files)
+            }
+        }
+    }
+
+    private fun clipDataUris(intent: Intent): List<Uri> {
+        val clip = intent.clipData ?: return emptyList()
+        val uris = ArrayList<Uri>()
+        val seen = HashSet<Uri>()
+        for (i in 0 until clip.itemCount) {
+            val uri = clip.getItemAt(i).uri ?: continue
+            if (seen.add(uri)) uris.add(uri)
+        }
+        return uris
+    }
+
+    private fun uniqueUris(uris: List<Uri>): List<Uri> {
+        val unique = ArrayList<Uri>(uris.size)
+        val seen = HashSet<Uri>()
+        for (uri in uris) {
+            if (seen.add(uri)) unique.add(uri)
+        }
+        return unique
+    }
+
+    private fun openFilesFromUris(uris: List<Uri>) {
+        Thread {
+            val paths = uris.mapNotNull(::stageUri)
+            if (paths.isNotEmpty()) {
+                Go.send(Event.openURLs(paths.map { Uri.fromFile(File(it)).toString() }))
+            }
+        }.start()
+    }
+
+    private fun stageUri(uri: Uri): String? {
+        when (uri.scheme?.lowercase(Locale.ROOT)) {
+            "file" -> return uri.path
+            "content" -> Unit
+            else -> return null
+        }
+        val directory = File(app.cacheDir, "shared")
+        if (!directory.exists() && !directory.mkdirs()) return null
+        val name = safeSharedFileName(sharedFileName(uri))
+        val destination = try {
+            reserveSharedFile(directory, name)
+        } catch (_: Exception) {
+            return null
+        }
+        return try {
+            val input = app.contentResolver.openInputStream(uri) ?: throw IllegalStateException("no content")
+            input.use { source -> destination.outputStream().use { target -> source.copyTo(target) } }
+            destination.absolutePath
+        } catch (_: Exception) {
+            destination.delete()
+            null
+        }
+    }
+
+    private fun sharedFileName(uri: Uri): String? {
+        return try {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val i = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (i >= 0) cursor.getString(i) else null
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        } ?: uri.lastPathSegment
+    }
+
+    private fun safeSharedFileName(raw: String?): String {
+        val name = (raw ?: "").replace('/', '_').replace('\\', '_').replace('\u0000', '_')
+            .filterNot { it.isISOControl() }.trim()
+        return if (name.isEmpty() || name == "." || name == "..") "shared" else name
+    }
+
+    private fun reserveSharedFile(directory: File, name: String): File {
+        synchronized(sharedFilesLock) {
+            val dot = name.lastIndexOf('.')
+            val stem = if (dot > 0) name.substring(0, dot) else name
+            val suffix = if (dot > 0) name.substring(dot) else ""
+            var n = 0
+            while (true) {
+                val candidate = File(directory, if (n == 0) name else "$stem-$n$suffix")
+                if (candidate.createNewFile()) return candidate
+                if (!candidate.exists()) throw IllegalStateException("cannot create shared file")
+                n++
+            }
+        }
     }
 
     /** Go presented its first frame on a window's surface, as it was made or made anew. */

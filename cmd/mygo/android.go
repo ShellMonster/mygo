@@ -333,7 +333,7 @@ func androidManifest(c *Config, plugins mobilePlugins) []byte {
 	var b strings.Builder
 	b.WriteString(`<manifest xmlns:android="http://schemas.android.com/apk/res/android">` + "\n")
 	for _, p := range perms {
-		fmt.Fprintf(&b, "    <uses-permission android:name=%q />\n", p)
+		fmt.Fprintf(&b, "    <uses-permission android:name=\"%s\" />\n", xmlEscape(p))
 	}
 	banner, leanback := "", ""
 	if c.Android.TVBanner != "" {
@@ -380,17 +380,17 @@ func androidManifest(c *Config, plugins mobilePlugins) []byte {
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme=%q />
+                <data android:scheme="%s" />
             </intent-filter>
-`, s)
+`, xmlEscape(s))
 	}
 	for _, l := range c.Android.AppLinks {
 		// One filter a host: Android verifies the hosts of a filter together.
 		// A path keeps the host's other pages in the browser.
 		h, path, ok := strings.Cut(l, "/")
-		data := fmt.Sprintf("android:host=%q", h)
+		data := fmt.Sprintf(`android:host="%s"`, xmlEscape(h))
 		if ok {
-			data += fmt.Sprintf(" android:path=%q", "/"+path)
+			data += fmt.Sprintf(` android:path="%s"`, xmlEscape("/"+path))
 		}
 		fmt.Fprintf(&b, `            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
@@ -399,6 +399,26 @@ func androidManifest(c *Config, plugins mobilePlugins) []byte {
                 <data android:scheme="https" %s />
             </intent-filter>
 `, data)
+	}
+	for _, fa := range c.FileAssociations {
+		mimeType := fa.MimeType
+		if mimeType == "" && len(fa.Ext) > 0 {
+			mimeType, _ = c.mimeType(fa)
+		}
+		if mimeType == "" {
+			continue
+		}
+		// File associations are also Android's share target declaration. Keep
+		// each action in its own filter so Android can match the same MIME type
+		// for opening one file and sharing one or many files.
+		for _, action := range []string{"android.intent.action.VIEW", "android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"} {
+			fmt.Fprintf(&b, `            <intent-filter>
+                <action android:name="%s" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="%s" />
+            </intent-filter>
+`, xmlEscape(action), xmlEscape(mimeType))
+		}
 	}
 	b.WriteString("        </activity>\n")
 	if alias != "" {

@@ -106,7 +106,8 @@ type Config struct {
 	// mygo.App.RegisterURLScheme where there is no installer.
 	URLSchemes []string `json:"urlSchemes"`
 	// FileAssociations are the types of files the app opens, which reach
-	// mygo.App.OnOpenFile.
+	// mygo.App.OnOpenFile. On Android they also register the app as a share
+	// target for one or many files of these MIME types.
 	FileAssociations []FileAssociation `json:"fileAssociations"`
 	// I18n configures the catalogs of the app's messages, which make the
 	// languages it ships. Without it, the app ships English only.

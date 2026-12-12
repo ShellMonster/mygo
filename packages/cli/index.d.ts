@@ -125,7 +125,7 @@ export interface Config {
   resourcesExclude?: string[];
   /** The URL schemes the app opens, such as `myapp` for `myapp://…`, which reach `App.OnOpenURL`. */
   urlSchemes?: string[];
-  /** The types of files the app opens, which reach `App.OnOpenFile`. */
+  /** The types of files the app opens, which reach `App.OnOpenFile`; on Android they also enable file share targets. */
   fileAssociations?: FileAssociation[];
   /**
    * The catalogs of the app's messages, which make the languages it ships.

@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"image"
 	"image/color"
 	"image/png"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -201,6 +203,67 @@ func TestAndroidAppLinkPath(t *testing.T) {
 		if !strings.Contains(m, want) {
 			t.Errorf("no %s in:\n%s", want, m)
 		}
+	}
+}
+
+func TestAndroidManifestFileAssociationsAreShareTargets(t *testing.T) {
+	without := string(androidManifest(&Config{}, nil))
+	for _, action := range []string{"android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"} {
+		if strings.Contains(without, action) {
+			t.Fatalf("unconfigured manifest has %s filter:\n%s", action, without)
+		}
+	}
+	c := &Config{Slug: "notes", FileAssociations: []FileAssociation{
+		{Ext: []string{"md", "markdown"}, MimeType: "text/markdown"},
+		{Ext: []string{"note"}},
+	}}
+	m := string(androidManifest(c, nil))
+	for _, want := range []string{
+		`<action android:name="android.intent.action.VIEW" />`,
+		`<action android:name="android.intent.action.SEND" />`,
+		`<action android:name="android.intent.action.SEND_MULTIPLE" />`,
+		`<data android:mimeType="text/markdown" />`,
+		`<data android:mimeType="application/x-notes-note" />`,
+	} {
+		if !strings.Contains(m, want) {
+			t.Errorf("configured manifest lacks %s:\n%s", want, m)
+		}
+	}
+}
+
+func TestAndroidManifestEscapesFileAssociationMIMEType(t *testing.T) {
+	m := androidManifest(&Config{FileAssociations: []FileAssociation{{MimeType: "text/a&b"}}}, nil)
+	if !strings.Contains(string(m), `android:mimeType="text/a&amp;b"`) {
+		t.Fatalf("manifest does not escape MIME type:\n%s", m)
+	}
+	var manifest struct {
+		XMLName xml.Name `xml:"manifest"`
+	}
+	if err := xml.Unmarshal(m, &manifest); err != nil {
+		t.Fatalf("manifest is not valid XML: %v\n%s", err, m)
+	}
+}
+
+func TestIOSInfoPlistFileAssociations(t *testing.T) {
+	if _, err := exec.LookPath("xcrun"); err != nil {
+		t.Skip("xcrun is not installed")
+	}
+	tt := &iosToolchain{sdkName: "iphoneos", minimumVersion: "17.0"}
+	info, err := tt.infoPlist(&Config{
+		Name: "Notes", Identifier: "com.example.notes", Version: "1.0",
+		FileAssociations: []FileAssociation{{Ext: []string{"md"}, Name: "Markdown", MimeType: "text/markdown"}},
+	}, "Notes")
+	if err != nil {
+		t.Skipf("iOS SDK is not installed: %v", err)
+	}
+	if _, ok := info["CFBundleDocumentTypes"]; !ok {
+		t.Error("Info.plist lacks CFBundleDocumentTypes")
+	}
+	if info["LSSupportsOpeningDocumentsInPlace"] != true {
+		t.Errorf("documents are not opened in place: %#v", info["LSSupportsOpeningDocumentsInPlace"])
+	}
+	if _, ok := info["UISupportsDocumentBrowser"]; ok {
+		t.Errorf("Info.plist unconditionally enables the document browser: %#v", info["UISupportsDocumentBrowser"])
 	}
 }
 

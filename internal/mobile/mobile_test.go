@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -152,6 +153,38 @@ func startBackendApp(t *testing.T) (*Backend, *fakeHost, *app) {
 	wait.For(t, "the app to be ready", a.ready)
 	t.Cleanup(b.Quit)
 	return b, h, a
+}
+
+// TestOpenFilesEvent keeps all staged paths in one OnOpenFile delivery.
+func TestOpenFilesEvent(t *testing.T) {
+	_, h, a := startBackendApp(t)
+	h.onUI(func() {
+		deliver(encodeEvent(func(w *wire.Writer) {
+			w.Uvarint(wire.EventOpenURLs)
+			w.Strings([]string{
+				"file:///cache/shared/one%20file.md",
+				"file:///cache/shared/中文.md",
+				"file:///cache/shared/100%2520.md",
+				"file://localhost/cache/shared/localhost.md",
+			})
+		}), true)
+	})
+	wait.Until(t, "the opened files", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.files) == 4
+	})
+	a.mu.Lock()
+	got := slices.Clone(a.files)
+	a.mu.Unlock()
+	if want := []string{
+		"/cache/shared/one file.md",
+		"/cache/shared/中文.md",
+		"/cache/shared/100%20.md",
+		"/cache/shared/localhost.md",
+	}; !slices.Equal(got, want) {
+		t.Fatalf("opened files %q, want %q", got, want)
+	}
 }
 
 // onMain runs f on the backend's main thread and waits for it.

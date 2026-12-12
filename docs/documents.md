@@ -290,7 +290,9 @@ for them:
 ]
 ```
 
-On Linux and Windows every file opened starts the app again: call
+On Android, `fileAssociations` also adds the app to the system Share sheet for
+matching MIME types. Shared `content://` files are copied into the app cache
+before `App.OnOpenFile` receives their local paths. On Linux and Windows every file opened starts the app again: call
 `App.RequestSingleInstanceLock` so that the first instance opens them.
 
 A file that is open already focuses its window. On macOS the app stays open
