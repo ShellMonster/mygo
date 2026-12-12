@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -58,6 +59,9 @@ func TestMobileConfigValidate(t *testing.T) {
 		`{"android": {"adaptiveIcon": {"foreground": "a", "background": "#12"}}}`: "background",
 		`{"android": {"splash": "#12345g"}}`:                                      "splash",
 		`{"android": {"launcherAlias": ".MainActivity"}}`:                         "launcherAlias",
+		`{"android": {"tvBanner": "banner.jpg"}}`:                                 "tvBanner",
+		`{"android": {"gradle": {"mirror": "mirrors.example.com/gradle"}}}`:       "gradle.mirror",
+		`{"android": {"gradle": {"networkTimeout": -1}}}`:                         "gradle.networkTimeout",
 	} {
 		dir := t.TempDir()
 		writeBytes(t, filepath.Join(dir, jsonConfig), []byte(config))
@@ -69,7 +73,8 @@ func TestMobileConfigValidate(t *testing.T) {
 	writeBytes(t, filepath.Join(dir, jsonConfig), []byte(`{
 		"ios": {"associatedDomains": ["example.com", "webcredentials:example.com", "applinks:*.example.com?mode=developer"],
 			"launchScreen": {"background": "#102030"}, "backgroundModes": ["audio"]},
-		"android": {"appLinks": ["example.com", "*.example.org", "example.net/s", "example.net/open/app"], "splash": "#fff", "launcherAlias": "com.example.old.MainActivity",
+		"android": {"appLinks": ["example.com", "*.example.org", "example.net/s", "example.net/open/app"], "splash": "#fff", "launcherAlias": "com.example.old.MainActivity", "tvBanner": "tv.png", "cleartextLocalhost": true,
+			"gradle": {"mirror": "https://mirrors.example.com/gradle/", "networkTimeout": 60000},
 			"adaptiveIcon": {"foreground": "fg.png", "background": "#102030"}}
 	}`))
 	if _, err := loadConfig(dir); err != nil {
@@ -77,6 +82,37 @@ func TestMobileConfigValidate(t *testing.T) {
 	}
 	if got, err := parseHexColor("#1a2"); err != nil || got != [3]uint8{0x11, 0xaa, 0x22} {
 		t.Errorf("#1a2: %v, %v", got, err)
+	}
+}
+
+func TestGradleWrapperProperties(t *testing.T) {
+	host, err := fs.ReadFile(androidHost.Files, "gradle/wrapper/gradle-wrapper.properties")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gradleWrapperProperties(host, AndroidGradle{}); !bytes.Equal(got, host) {
+		t.Errorf("without android.gradle:\n%s", got)
+	}
+	m := regexp.MustCompile(`distributionUrl=https\\://services\.gradle\.org/distributions/(gradle-[0-9.]+-bin\.zip)`).FindSubmatch(host)
+	if m == nil {
+		t.Fatalf("the host's distributionUrl is not services.gradle.org's:\n%s", host)
+	}
+	zip := string(m[1])
+	for _, mirror := range []string{"https://mirrors.example.com/gradle", "https://mirrors.example.com/gradle/"} {
+		got := string(gradleWrapperProperties(host, AndroidGradle{Mirror: mirror, NetworkTimeout: 60000}))
+		for _, line := range []string{
+			`distributionUrl=https\://mirrors.example.com/gradle/` + zip,
+			"networkTimeout=60000",
+			"distributionBase=GRADLE_USER_HOME",
+		} {
+			if !slices.Contains(strings.Split(got, "\n"), line) {
+				t.Errorf("%s: no %q in\n%s", mirror, line, got)
+			}
+		}
+	}
+	got := string(gradleWrapperProperties(host, AndroidGradle{Mirror: "https://example.com/a=b"}))
+	if !strings.Contains(got, `distributionUrl=https\://example.com/a\=b/`+zip+"\n") || !strings.Contains(got, "networkTimeout=10000\n") {
+		t.Errorf("escaped mirror, default timeout:\n%s", got)
 	}
 }
 
@@ -99,6 +135,57 @@ func TestAndroidManifestOfConfig(t *testing.T) {
 	c.Android.Splash = "#102030"
 	if m := string(androidManifest(c, nil)); !strings.Contains(m, `android:theme="@style/`+androidSplashTheme+`"`) {
 		t.Errorf("no splash theme:\n%s", m)
+	}
+	// Plain http stays refused unless the app asks for the loopback.
+	if strings.Contains(m, "networkSecurityConfig") {
+		t.Errorf("a network security configuration without cleartextLocalhost:\n%s", m)
+	}
+	c.Android.CleartextLocalhost = true
+	if m := string(androidManifest(c, nil)); !strings.Contains(m, `android:networkSecurityConfig="@xml/`+androidNetworkSecurity+`"`) {
+		t.Errorf("no network security configuration:\n%s", m)
+	}
+}
+
+// Release builds reach the loopback over plain http only when asked;
+// development builds always do, and the dev server's host too.
+func TestAndroidCleartextHosts(t *testing.T) {
+	loopback := []string{"localhost", "127.0.0.1", "::1"}
+	for _, tc := range []struct {
+		name   string
+		a      Android
+		devURL string
+		want   []string
+	}{
+		{"release", Android{}, "http://192.168.1.5:5173", nil},
+		{"release, loopback", Android{CleartextLocalhost: true}, "http://192.168.1.5:5173", loopback},
+		{"dev, no dev server", Android{dev: true}, "", loopback},
+		{"dev, local dev server", Android{dev: true}, "http://localhost:5173", loopback},
+		{"dev, dev server on the network", Android{dev: true}, "http://192.168.1.5:5173", append(loopback, "192.168.1.5")},
+		{"dev, https dev server", Android{dev: true}, "https://dev.example.com", loopback},
+	} {
+		if got := tc.a.cleartextHosts(tc.devURL); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if !devConfig(&Config{}).Android.dev {
+		t.Error("the development build's configuration is not dev")
+	}
+}
+
+func TestAndroidNetworkSecurity(t *testing.T) {
+	res := t.TempDir()
+	if err := writeAndroidNetworkSecurity(res, []string{"localhost", "::1"}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(res, "xml", androidNetworkSecurity+".xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<domain-config cleartextTrafficPermitted="true">`,
+		`<domain includeSubdomains="false">localhost</domain>`, `<domain includeSubdomains="false">::1</domain>`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("no %s in:\n%s", want, b)
+		}
 	}
 }
 
@@ -586,6 +673,43 @@ func TestAndroidLauncherAlias(t *testing.T) {
 	}
 }
 
+// A TV banner puts the app on Android TV's launcher; without one the
+// manifest is a phone's, as before.
+func TestAndroidTVBanner(t *testing.T) {
+	plain := string(androidManifest(&Config{}, nil))
+	for _, s := range []string{"leanback", "LEANBACK_LAUNCHER", "android:banner", "touchscreen"} {
+		if strings.Contains(plain, s) {
+			t.Errorf("manifest without a banner has %q", s)
+		}
+	}
+	c := &Config{Android: Android{TVBanner: "tv.xml"}}
+	m := string(androidManifest(c, nil))
+	for _, s := range []string{
+		`<uses-feature android:name="android.software.leanback" android:required="false" />`,
+		`<uses-feature android:name="android.hardware.touchscreen" android:required="false" />`,
+		`android:banner="@drawable/mygo_tv_banner"`,
+		`<category android:name="android.intent.category.LEANBACK_LAUNCHER" />`,
+		`<category android:name="android.intent.category.LAUNCHER" />`,
+	} {
+		if !strings.Contains(m, s) {
+			t.Errorf("no %s in:\n%s", s, m)
+		}
+	}
+	if strings.Index(m, "<uses-feature") > strings.Index(m, "<application") {
+		t.Errorf("uses-feature after <application>:\n%s", m)
+	}
+
+	dir := t.TempDir()
+	src := filepath.Join(dir, "Banner.XML")
+	writeBytes(t, src, []byte("<vector/>"))
+	if err := writeTVBanner(src, filepath.Join(dir, "res")); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "res", "drawable", "mygo_tv_banner.xml")); err != nil || string(b) != "<vector/>" {
+		t.Errorf("%q, %v", b, err)
+	}
+}
+
 // android.v1Signing reaches the host's Gradle build as a property, which
 // turns the JAR signature on for every signing config.
 func TestAndroidV1Signing(t *testing.T) {
@@ -684,5 +808,15 @@ func TestIOSIdentifier(t *testing.T) {
 		if _, err := loadConfig(dir); err == nil || !strings.Contains(err.Error(), "ios.identifier") {
 			t.Errorf("%s: %v", id, err)
 		}
+	}
+}
+
+// With a launcherAlias, TV's launcher entry goes with the phone's to the
+// alias, so MyGoActivity keeps none and each launcher shows one entry.
+func TestAndroidTVBannerWithAlias(t *testing.T) {
+	m := string(androidManifest(&Config{Android: Android{TVBanner: "tv.png", LauncherAlias: "com.example.old.MainActivity"}}, nil))
+	alias := strings.Index(m, "<activity-alias")
+	if alias < 0 || strings.Count(m, "LEANBACK_LAUNCHER") != 1 || strings.Index(m, "LEANBACK_LAUNCHER") < alias {
+		t.Errorf("LEANBACK_LAUNCHER not in the alias alone:\n%s", m)
 	}
 }

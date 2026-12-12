@@ -921,7 +921,12 @@ type TrayOptions struct {
 	// rate whose unit changes ("60K", then "1.3M"). Otherwise only its
 	// digits share a width.
 	MonospacedTitle bool
-	ToolTip         string
+	ToolTip string
+	// Removable allows the user to remove the icon from the menu bar by
+	// dragging it out while holding ⌘ (macOS). Removal hides the icon
+	// without quitting the app (Visible becomes false and OnVisibleChange
+	// fires); SetVisible(true) brings it back. Ignored on other platforms.
+	Removable bool
 	// Menu is shown when the icon is clicked.
 	Menu *Menu
 }
@@ -933,13 +938,15 @@ type Tray struct {
 	onClick      listeners[func()]
 	onRight      listeners[func()]
 	onAppearance listeners[func()]
+	onVisible    listeners[func(bool)]
 }
 
 type trayHandler struct{ t *Tray }
 
-func (h trayHandler) Clicked()           { fire(&h.t.onClick) }
-func (h trayHandler) RightClicked()      { fire(&h.t.onRight) }
-func (h trayHandler) AppearanceChanged() { fire(&h.t.onAppearance) }
+func (h trayHandler) Clicked()                    { fire(&h.t.onClick) }
+func (h trayHandler) RightClicked()               { fire(&h.t.onRight) }
+func (h trayHandler) AppearanceChanged()          { fire(&h.t.onAppearance) }
+func (h trayHandler) VisibleChanged(visible bool) { fire1(&h.t.onVisible, visible) }
 
 // NewTray adds an icon to the menu bar or notification area. It must be
 // called after the application is ready.
@@ -959,6 +966,9 @@ func NewTray(opts TrayOptions) (*Tray, error) {
 		}
 		if opts.ID != "" {
 			t.native.SetID(opts.ID)
+		}
+		if opts.Removable {
+			t.native.SetRemovable(true)
 		}
 		if len(opts.Icon) > 0 {
 			if err = t.native.SetImage(opts.Icon, opts.IconIsTemplate); err != nil {
@@ -1106,6 +1116,24 @@ func (t *Tray) Dark() bool {
 // again.
 func (t *Tray) OnAppearanceChange(fn func()) (off func()) { return t.onAppearance.add(fn, false) }
 
+// Visible reports whether the icon is currently shown. On macOS, it becomes
+// false when the user removes a Removable icon by dragging it out of the
+// menu bar while holding ⌘, or after SetVisible(false).
+func (t *Tray) Visible() bool {
+	return onMainValue(func() bool { return t.native != nil && t.native.Visible() })
+}
+
+// SetVisible shows or hides the icon. Calling SetVisible(true) restores an
+// icon that the user removed from the macOS menu bar with ⌘-drag.
+func (t *Tray) SetVisible(visible bool) { t.do(func(n platform.Tray) { n.SetVisible(visible) }) }
+
+// OnVisibleChange is called on the main thread when the icon's visibility
+// changes, such as when the user removes a Removable icon from the macOS
+// menu bar by dragging it out while holding ⌘.
+func (t *Tray) OnVisibleChange(fn func(visible bool)) (off func()) {
+	return t.onVisible.add(fn, false)
+}
+
 // NotificationOptions configures a desktop notification.
 type NotificationOptions struct {
 	// ID identifies the notification: App.OnNotificationClick receives
@@ -1118,6 +1146,12 @@ type NotificationOptions struct {
 	Body     string
 	// Silent suppresses the notification sound.
 	Silent bool
+	// Level is how much the notification interrupts the user: the default,
+	// NotificationActive, shows a banner and plays the sound;
+	// NotificationPassive puts it straight into the system's notification
+	// history, with no banner and no sound, where the platform has such a
+	// mode. See NotificationLevel for what each platform does.
+	Level NotificationLevel
 	// Group gathers the notifications that share it in one stack of
 	// Notification Center (macOS), such as the messages of a conversation.
 	// Empty leaves them in the app's.
@@ -1137,6 +1171,43 @@ type NotificationOptions struct {
 	// Other platforms ignore Sender. NewNotification copies it and Avatar.
 	Sender *NotificationSender
 }
+
+// NotificationLevel is how much a notification interrupts the user, as
+// macOS's interruption levels.
+//
+// macOS 12+ and iOS 15+ give it to the notification as its
+// interruptionLevel, and older versions ignore it. Android posts a passive
+// notification to a channel of minimum importance, in the notification
+// shade only, with no icon in the status bar, no sound and no pop-up, and
+// a time-sensitive one as an active one. Windows has no history-only mode
+// for its notification-area balloons, which it shows as toasts: a passive
+// notification is shown as an ordinary one without sound (as Silent), its
+// toast still pops up, and a time-sensitive one is shown as an active one.
+// Linux ignores the level.
+type NotificationLevel int
+
+const (
+	// NotificationActive is the default: the notification shows a banner
+	// and plays its sound (unless Silent), and waits in the system's
+	// notification history.
+	NotificationActive NotificationLevel = iota
+	// NotificationPassive puts the notification straight into the
+	// notification history, with no banner and no sound, also while the
+	// app is in the foreground: Notification Center on macOS and iOS, the
+	// notification shade on Android. It suits an app that already alerted
+	// the user in its own window, as a tray app's panel, and keeps the
+	// event for a user who was away. Windows still shows it, silent (see
+	// NotificationLevel).
+	NotificationPassive
+	// NotificationTimeSensitive asks macOS and iOS to show the
+	// notification at once, through a Focus that allows time-sensitive
+	// notifications, and keep it on screen longer. The app needs the
+	// com.apple.developer.usernotifications.time-sensitive entitlement
+	// (Time Sensitive Notifications in Xcode's capabilities); without it
+	// the system does not treat the notification as time-sensitive. Other
+	// platforms show it as an active one.
+	NotificationTimeSensitive
+)
 
 // NotificationSender is the sender of an incoming direct message.
 type NotificationSender struct {
@@ -1289,6 +1360,7 @@ func (n *Notification) ShowContext(ctx context.Context) error {
 			Subtitle: n.opts.Subtitle,
 			Body:     n.opts.Body,
 			Silent:   n.opts.Silent,
+			Level:    platform.NotificationLevel(n.opts.Level),
 			Group:    n.opts.Group,
 			Image:    n.opts.Image,
 		}

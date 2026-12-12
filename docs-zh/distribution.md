@@ -469,6 +469,29 @@ export default defineConfig({
 ```
 
 这些包依赖 GTK 4.14 或更高版本，即 MyGo 能运行的最低版本（Debian 包中为 `libgtk-4-1 (>= 4.14)`，PKGBUILD 中为 `gtk4>=1:4.14`，RPM 包中为 GTK 的库加上 `(gtk4 >= 4.14 or libgtk-4-1 >= 4.14)`，即 Fedora 或 openSUSE 的包），以及 WebKitGTK 6.0；`depends` 可以为每种格式（`deb`、`rpm` 和 `arch`）添加更多包，也可以接受一个 Debian 包列表（如 `["libnotify4"]`），由 MyGo 映射到它知道的 Arch Linux 和 RPM 包。
+
+应用导入的包可以在自己的 `mygo-plugin.json`（与源码放在一起）里用 `linux` 键声明它需要的 Linux 包：
+
+```json
+{
+  "linux": {
+    "depends": {
+      "deb": ["gstreamer1.0-plugins-base"],
+      "rpm": ["gstreamer1-plugins-base"],
+      "arch": ["gst-plugins-base"]
+    },
+    "recommends": {
+      "deb": ["gstreamer1.0-libav"],
+      "rpm": ["gstreamer1-plugin-libav"],
+      "arch": ["gst-libav: h.264 and aac"]
+    }
+  }
+}
+```
+
+每种格式的包都按确切的名字写出，与 `linux.depends` 一样，而且只接受对象形式：包的作者知道每种格式的包名。应用依赖它的包所依赖的包（Debian 包的 `Depends:`、RPM 的 requires、PKGBUILD 的 `depends`），也推荐它们推荐的包（Debian 包的 `Recommends:`、RPM 的 recommends、PKGBUILD 的 `optdepends`）；应用自己已经依赖的包不会再次被推荐。Arch Linux 的推荐项可以在冒号后带上原因，就像 PKGBUILD 的 `optdepends` 那样。
+
+每个应用都会推荐存放密钥的系统密钥环（Debian 的 `libsecret-1-0`、RPM 的 `libsecret-1.so.0`、Arch Linux 的 `libsecret`）和托盘图标（`libayatana-appindicator3-1`、`libayatana-appindicator3.so.1` 和 `libayatana-appindicator`），大多数桌面系统上已经有了。
 完全不显示网页的应用（窗口和 `ui.WebView` 中都没有网页），例如[原生 UI](native.md) 应用，只需要 GTK。设置 `webview: false` 后，包依赖不再包含 WebKitGTK，`install.sh` 和在项目中运行的 `mygo doctor` 也不再检查它，因为应用不会加载它。
 `maintainer` 默认取 package.json 的 `author`，否则取应用名称。
 `comment` 在桌面条目和包中描述应用，`categories` 把它放进应用程序菜单（默认 `Utility`）。
@@ -506,6 +529,7 @@ makepkg -si
 | `url` | package.json 的 `homepage`，否则为 `updates.github` 的仓库 |
 | `license` | mygo.json 中的 `license`，否则 package.json 中的，否则 `LicenseRef-custom` |
 | `depends` | `gtk4>=1:4.14`；除非 `linux.webview` 为 `false`，否则还有 `webkitgtk-6.0`；然后是 `linux.depends.arch`。当 `linux.depends` 是 Debian 包列表时，则是其中每个 Debian 包对应的、MyGo 知道的 Arch Linux 包，如 `libnotify4` 对应 `libnotify`；对于找不到对应 Arch Linux 包的 Debian 包，构建会发出警告并将其省略 |
+| `optdepends` | 应用推荐的包：它的包所推荐的包（冒号后带原因），以及系统密钥环和托盘图标 |
 
 `-upload` 不会带上 PKGBUILD：PKGBUILD 打包的是它旁边的归档，而每个架构都有自己的 PKGBUILD。把它连同图标复制到从发布版本中下载的归档旁边，就能为该发布版本打包。
 

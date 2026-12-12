@@ -28,9 +28,17 @@ type DiffState struct {
 	// between the sides to change it, or moves it with the arrows once it
 	// has the keyboard focus, as ui.SplitPercent's divider, and the app
 	// keeps it to show the sides as the user left them. Each side keeps
-	// the room of its gutter and 12 columns of text, where the view is
-	// wide enough for both, and the share is kept for when it is again.
+	// the room of its gutter and 12 columns of text, or SideMin, where the
+	// view is wide enough for both, and the share is kept for when it is
+	// again.
 	SplitPercent float32
+	// SideMin is the least width of each side of a split view, in DIPs,
+	// as for the cards an app shows by a side's lines: the line between
+	// the sides stops there, as the user drags it and as the arrows move
+	// it, and its range, which assistive technology reads, ends there; a
+	// share past it shows there, and is kept. Under a side's own least
+	// room it changes nothing.
+	SideMin float32
 	// Editable lets the new text be edited where it shows, with all an
 	// editor does; the diff follows as it is typed. It also shows the empty
 	// line after each text's final newline, where typing adds a line,
@@ -172,6 +180,9 @@ type DiffState struct {
 	// extraSel are further ranges painted as selected, beside the one the
 	// clicks and keys extend (SetExtraSelectedLines).
 	extraSel []DiffLineRange
+	// findMirrored says the old side's find was opened by syncFind, and
+	// syncingFind that syncFind runs.
+	findMirrored, syncingFind bool
 	// selAnchor is the line of selected a drag or Shift-click extends
 	// from: the one pressed, or the end Shift-click left in place.
 	selAnchor int
@@ -200,7 +211,10 @@ type DiffState struct {
 	bars          [2]ui.Element
 	held          *ui.Signal[bool]
 	move          func(dx float32)
-	unwatch       func()
+	// told is the range and place of the divider assistive technology
+	// was last told (tellRange).
+	told    [3]float32
+	unwatch func()
 	// mounts counts the viewer's mounts: a cleanup leaves the viewer to
 	// a mount made after its own.
 	mounts        int
@@ -376,8 +390,10 @@ func (d *DiffState) Stats() (added, deleted int) {
 
 // Comparing reports whether the texts are being compared off the main
 // thread, as large texts a window shows are: until they are, the viewer
-// shows them without changes, and Hunks and Stats have none. The window
-// draws again when the comparison is done.
+// shows the changes found before, moved with the edits of either text
+// since, and Hunks and Stats report those, or none when there were none
+// or they could not be moved. The window draws again when the
+// comparison is done.
 func (d *DiffState) Comparing() bool {
 	d.ensure()
 	d.track()
@@ -633,9 +649,20 @@ func (d *DiffState) Run(cmd Command) bool {
 // query, and selects its first match after the caret.
 func (d *DiffState) Find(query string) {
 	defer d.update()
-	ed := d.editorOf(d.ActiveSide())
+	// A split view has one find, on the new side's bar, which searches both.
+	side := d.ActiveSide()
+	if d.Layout == DiffSplit {
+		side = DiffNew
+	}
+	ed := d.editorOf(side)
 	f := &ed.find
 	f.open, f.query, f.stale = true, query, true
+	d.syncFind()
+	if f.peer != nil {
+		// From the caret of the side that has the keyboard.
+		f.stepBoth(ed, 1, d.ActiveSide() == DiffOld)
+		return
+	}
 	f.step(ed, 1)
 }
 
@@ -1007,5 +1034,62 @@ func (d *DiffState) notifyChanges() {
 	if h != d.changedKey {
 		d.changedKey = h
 		d.changes.Set(d.changes.Peek() + 1)
+	}
+}
+
+// syncFind makes the two sides of a split view one search: the new side has
+// the bar and the old side's finder follows its query and options, so both
+// sides' matches light up, are counted and are stepped through together.
+// Opening the find on the old side opens the new side's bar, and closing
+// either closes both. The sides call it as they change.
+func (d *DiffState) syncFind() {
+	o, m := &d.eds[0].find, &d.eds[1].find
+	if d.Layout != DiffSplit {
+		o.master, o.peerEd, m.peer, m.peerEd, d.findMirrored = nil, nil, nil, nil, false
+		return
+	}
+	if d.syncingFind || d.eds[0].c == nil || d.eds[1].c == nil {
+		return
+	}
+	d.syncingFind = true
+	defer func() { d.syncingFind = false }()
+	m.peer, m.peerEd, o.master, o.peerEd = o, &d.eds[0], m, &d.eds[1]
+	newChanged := false
+	if o.focusQuery && o.open {
+		// Cmd+F on the old side: the one bar opens on the new side.
+		m.open, m.focusQuery, m.stale = true, true, true
+		m.replacing = m.replacing || o.replacing
+		if o.query != "" {
+			m.query = o.query
+		}
+		o.focusQuery = false
+		newChanged = true
+	} else if d.findMirrored && !o.open && m.open {
+		// Escape on the old side closes the one search.
+		m.open = false
+		newChanged = true
+	}
+	oldChanged := false
+	if !m.open {
+		oldChanged = o.open
+		o.open, d.findMirrored = false, false
+	} else {
+		oldChanged = !o.open || o.query != m.query || o.caseSens != m.caseSens ||
+			o.wholeWord != m.wholeWord || o.regex != m.regex || o.inSelection
+		o.open, d.findMirrored = true, true
+		o.query, o.caseSens, o.wholeWord, o.regex = m.query, m.caseSens, m.wholeWord, m.regex
+		o.inSelection = false
+		// The old side follows without moving its caret as the query is typed.
+		o.typed, o.scrollTo = o.query, false
+		if oldChanged {
+			o.stale = true
+			o.search(&d.eds[0])
+		}
+	}
+	if oldChanged {
+		d.eds[0].update()
+	}
+	if newChanged {
+		d.eds[1].update()
 	}
 }

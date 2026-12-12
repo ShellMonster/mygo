@@ -463,7 +463,7 @@ func (w *window) placeEmbedded() {
 		// in windows of its own, as a select's options.
 		putBounds(w.controller, rect{int32(fx), int32(fy), int32(fx + width), int32(fy + height)})
 	}
-	comCall(w.controller, ctlPutIsVisible, boolArg(w.shown && !w.host.hidden))
+	w.putIsVisible()
 }
 
 // contentSize returns the pixel size of the content (an IDXGISwapChain1) shown
