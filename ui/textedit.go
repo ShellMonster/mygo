@@ -207,7 +207,7 @@ func newTextEdit(e *engine, id nodeID, value *Signal[string], buf *TextBuffer, m
 	x.onScroll = ed.scrollBy
 	e.n(id).flags |= flagTextInput | flagFocusable | flagClickable
 	x.onKey = ed.key
-	x.onPointer = ed.pointer
+	x.onPointer, x.fingerPans = ed.pointer, false
 	x.draw = ed.draw
 	// Tab into a field selects its text, as the platforms' fields do: the
 	// keys typed then replace it.
@@ -1002,6 +1002,9 @@ func (ed *textEdit) clean(s string) string {
 // alive reports whether the field is still there: its node not removed,
 // its id not another's.
 func (ed *textEdit) alive() bool {
+	if int(ed.id) >= len(ed.e.nodes) {
+		return false
+	}
 	n := ed.e.n(ed.id)
 	return n.gen == ed.gen && n.flags&flagRemoved == 0
 }

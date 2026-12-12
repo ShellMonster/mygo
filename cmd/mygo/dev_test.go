@@ -22,9 +22,12 @@ import (
 )
 
 // TestMain lets the test binary play a development build of an app for
-// the launch tests, and mygo for makensis, which runs it to sign
-// uninstallers.
+// the launch tests, and mygo for the doctor and uninstaller signing tests.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "doctor" {
+		main()
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "sign-uninstaller" {
 		if err := runSignUninstaller(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "mygo:", err)

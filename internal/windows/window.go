@@ -867,6 +867,12 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 				w.surface.uncloak()
 			}
 		}
+	case wmWindowPosChanged:
+		// Shown or hidden, by ShowWindow or SetWindowPos: WM_SHOWWINDOW
+		// comes before the window changes, and not from SetWindowPos.
+		if (*windowPos)(native(lp)).Flags&(swpShowWindow|swpHideWindow) != 0 && w.surface != nil {
+			w.surface.tellOcclusion()
+		}
 	case wmWindowPosChanging:
 		pos := (*windowPos)(native(lp))
 		if pos.Flags&swpShowWindow != 0 && w.surface != nil {
@@ -942,7 +948,6 @@ func (w *window) sized(kind uintptr) {
 	if w.vibrancy != "" && kind != sizeMinimized {
 		w.extendGlass(false)
 	}
-	was := w.state
 	switch kind {
 	case sizeMinimized:
 		if w.state != sizeMinimized {
@@ -976,13 +981,8 @@ func (w *window) sized(kind uintptr) {
 		}
 		w.state = sizeRestored
 	}
-	// Nothing of a minimized window shows (Surface.Occluded).
-	if s := w.surface; s != nil && (was == sizeMinimized) != (w.state == sizeMinimized) {
-		ev := platform.SurfaceEvent{Kind: platform.SurfaceShown}
-		if w.state == sizeMinimized {
-			ev.Kind = platform.SurfaceHidden
-		}
-		s.send(ev)
+	if w.surface != nil {
+		w.surface.tellOcclusion()
 	}
 	w.h.Resized()
 }

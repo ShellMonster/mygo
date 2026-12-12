@@ -152,6 +152,10 @@ func TestMain(m *testing.M) {
 		showInactiveMaximized()
 		return
 	}
+	if kind := os.Getenv("MYGO_E2E_ACCESSORY_FULL_SCREEN"); kind != "" {
+		accessoryFullScreen(kind)
+		return
+	}
 	mygo.Bind(Greeter{}, probe, streams, Bench{})
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -2012,6 +2016,26 @@ func TestWindowState(t *testing.T) {
 		b := w.Bounds()
 		return b.Width == 500 && b.Height == 400
 	})
+}
+
+// A window made maximized at the bounds of the work area, as a window
+// whose state was saved filling it comes back, stays maximized there: on
+// macOS it is at its standard frame already, which zoom: left (#3346).
+func TestMaximizedAtTheWorkArea(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("maximizing needs a window manager, which Xvfb lacks")
+	}
+	var work mygo.Rectangle
+	for _, d := range mygo.Screen.Displays() {
+		if d.Primary {
+			work = d.WorkArea
+		}
+	}
+	w := newWindow(t, mygo.WindowOptions{X: work.X, Y: work.Y, Width: work.Width, Height: work.Height, Maximized: true})
+	eventually(t, "a maximized window", w.IsMaximized)
+	if b := w.Bounds(); runtime.GOOS == "darwin" && b != work {
+		t.Errorf("bounds = %+v, want the work area %+v", b, work)
+	}
 }
 
 // TestCloseInFrame closes a window from its own content as it builds a

@@ -105,11 +105,13 @@ type scaleWatch struct {
 	k, last    float32
 	at, lastAt [2]float32
 	// For a text's scale (glyphSpace.settle): offs holds, for each text
-	// the element paints, in order, how far its first baseline is from
-	// where its scale puts it, in the frame's pixels; calls counts them in
-	// a paint. rest tells that the scale rested in the last paint, calm
-	// that it did in the two before with every baseline settled, and
-	// unsettled that one wasn't in this paint.
+	// the element paints, in order (glyphSpace.slot), how far its first
+	// baseline is from where its scale puts it, in the frame's pixels, or
+	// NaN for one that didn't settle in its last paint, which starts again
+	// from where it shows; calls counts them in a paint. rest tells that
+	// the scale rested in the last paint, calm that it did in the two
+	// before with every baseline settled, and unsettled that one wasn't in
+	// this paint.
 	offs                  []float32
 	calls                 int
 	rest, calm, unsettled bool
@@ -192,9 +194,11 @@ type glyphSpace struct {
 	// Their baselines snap to their own pixels, which fall elsewhere in
 	// the frame as the scale changes: shift, in the frame's pixels, moves
 	// them where settle puts the first (#2752). w is the scale's watch,
-	// and moving tells that the scale changed.
+	// and moving tells that the scale changed; slot is the text's place
+	// in w.offs.
 	ya, yc, shift float32
 	w             *scaleWatch
+	slot          int
 	moving        bool
 }
 
@@ -217,14 +221,12 @@ func (gs *glyphSpace) settle(sys *text.System, y float32) {
 		if gs.moving {
 			target = 0
 		}
-		i := w.calls
-		w.calls++
-		if i == len(w.offs) {
-			w.offs = append(w.offs, snapped) // from where it showed at rest
+		off := w.offs[gs.slot]
+		if off != off {
+			off = snapped // from where it showed at rest
 		}
-		off := w.offs[i]
 		off += max(min(target-off, settleStep), -settleStep)
-		w.offs[i] = off
+		w.offs[gs.slot] = off
 		if off != target {
 			w.unsettled = true
 		}
@@ -286,12 +288,21 @@ func (p *Painter) glyphSpaceAt(x, y, size float32) glyphSpace {
 		// Only scaled by q and moved: the glyphs lie where they show.
 		gs.screen = true
 		gs.dx, gs.dy = m.X, m.Y
-		if w != nil {
-			w.offs = w.offs[:0] // settled where they show
-		}
 	} else if aligned && (m.D != q || !calm) {
 		// Drawn q times smaller under m (op), their baselines settling.
 		gs.ya, gs.yc, gs.w, gs.moving = m.D/q, m.Y, w, !exact
+	}
+	if w != nil {
+		// Each text the element paints has its own place in offs, in the
+		// order it paints them, whichever way each lies (#3444).
+		gs.slot = w.calls
+		w.calls++
+		if gs.slot == len(w.offs) {
+			w.offs = append(w.offs, float32(math.NaN())) // new: as it shows
+		}
+		if gs.ya == 0 {
+			w.offs[gs.slot] = float32(math.NaN()) // settled where it shows
+		}
 	}
 	return gs
 }

@@ -53,6 +53,11 @@ type engine struct {
 	// the appearance with, when the app set them (SetThemes).
 	themeSet bool
 	themes   [2]*Theme
+	// systemDark is the system's dark appearance where the host cannot
+	// say it itself, as a Tester's (SetDark records it), which
+	// systemTheme and SetThemes follow as a window follows the desktop's.
+	systemDark    bool
+	systemDarkSet bool
 	// lit is the theme the app set or the appearance chose, which theme
 	// is unless the window is not drawn active (inactive), when theme is
 	// its copy in its InactiveAccent, dim.
@@ -206,6 +211,15 @@ type engine struct {
 	theme0                             *Theme
 
 	hovered, pressed, focused nodeID
+	// primarySource and primaryText are the selection last offered as
+	// the system's PRIMARY (publishPrimary); primaryKey is what the
+	// focused editor's selection was checked at, which primaryStale says
+	// an event may have changed since: a frame reads the selection's text
+	// only then, not as a large selection scrolls.
+	primarySource Element
+	primaryText   string
+	primaryKey    primaryKey
+	primaryStale  bool
 	// spaceHeld is the button with the focus that Space holds down, which
 	// it clicks as it goes up (spaceDown).
 	spaceHeld nodeID
@@ -356,6 +370,9 @@ type engine struct {
 	// which the next takes up.
 	spareMoving  []movingRef
 	reduceMotion bool
+	// touchCfg is the system's thresholds of touch gestures, zero for
+	// MyGo's own (touch.go).
+	touchCfg platform.TouchConfig
 	// desktopReduce is whether the desktop asks for less motion, which
 	// the app's motion setting (Context.SetMotion) may override into
 	// reduceMotion.
@@ -638,6 +655,11 @@ type pointerGesture interface {
 	release(p Point, canceled bool) bool
 	// escape reports whether the gesture took Escape, giving up.
 	escape() bool
+	// lifts reports whether id is a source of what the gesture drags,
+	// which a finger held on it lifts (touch.go), and dragging whether
+	// the gesture drags now.
+	lifts(id nodeID) bool
+	dragging() bool
 	// paint paints over the frame.
 	paint(p *Painter)
 }
@@ -694,9 +716,10 @@ type host interface {
 	updateAccessibility(t *platform.AccessTree)
 	post(fn func())
 	clipboard() clipboard
-	// now is the time; wakeAt has the engine's timers run at t.
+	// now is the time; wakeAt has the engine's timers run at t, and
+	// returns a function stopping that, nil where nothing is to stop.
 	now() time.Time
-	wakeAt(t time.Time)
+	wakeAt(t time.Time) (stop func())
 	// popupMenu shows m as the system's menu at (x, y), calling chosen
 	// with the ID of the item chosen, if one is; it reports whether the
 	// host has such menus.
@@ -1084,6 +1107,11 @@ func (e *engine) frame(now time.Time) {
 	}
 	e.tellAccess()
 	e.updateTextInput()
+	if inspectorBuilt {
+		if l := e.remakeLog(); l != nil {
+			l.frameEnd()
+		}
+	}
 	if inspectorBuilt && e.insp != nil {
 		e.insp.frameEnd()
 	}
@@ -1269,7 +1297,7 @@ func (e *engine) setTheme(t *Theme) {
 		if text {
 			bits |= dirtyText | dirtyLayout
 		}
-		if t.DisableAutoDimming != old.DisableAutoDimming {
+		if t.DisableAutoDimming != old.DisableAutoDimming || t.disabledOpacity() != old.disabledOpacity() {
 			// The opacity of what is disabled follows it (dimDisabled).
 			for i := 1; i < len(e.nodes); i++ {
 				if e.nodes[i].flags&(flagDisabled|flagRemoved) == flagDisabled {
@@ -1417,7 +1445,12 @@ func (c *Context) SetThemes(light, dark *Theme) {
 		e.systemTheme()
 		return
 	}
-	// Elsewhere, as in a Tester, the appearance is the theme's.
+	// Elsewhere, as in a Tester, the appearance is what SetDark recorded
+	// of the system's, or the current theme's while nothing was recorded.
+	if e.systemDarkSet {
+		e.applySystemTheme(e.systemDark)
+		return
+	}
 	switch {
 	case e.themes[0] == nil:
 	case e.theme.Dark:
@@ -1587,9 +1620,9 @@ func (el Element) Label[V StringValue](v V) Element {
 // Disabled turns the element off while v is true, with what is inside
 // it: they take no input and no focus, assistive technology reads them
 // as disabled, and their Disabled styles apply. The element shows at half
-// its opacity with what is inside it, unless its Disabled style sets an
-// opacity, DimDisabled(false) keeps it, or the theme's
-// DisableAutoDimming.
+// its opacity (the theme's DisabledOpacity) with what is inside it,
+// unless its Disabled style sets an opacity, DimDisabled(false) keeps it,
+// or the theme's DisableAutoDimming.
 func (el Element) Disabled[V BoolValue](v V) Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
@@ -1752,7 +1785,7 @@ func (el Element) OnPress(fn func(down bool)) Element {
 func (el Element) OnPointer(fn func(PointerEvent)) Element {
 	if id := el.node(); id != 0 {
 		x := el.c.e.x(id)
-		x.onPointer = beforePointer(fn, x.onPointer)
+		x.onPointer, x.fingerPans = beforePointer(fn, x.onPointer), false
 		el.c.e.n(id).flags |= flagClickable
 	}
 	return el
@@ -2001,7 +2034,10 @@ func (el Element) Focus(options ...FocusOptions) {
 			return
 		}
 		moved := e.focused != id
-		e.setFocus(id, true)
+		// The ring shows as the last input left it, as the web's focus()
+		// shows it: after Tab or a key pressing a button, not after a
+		// press of the pointer, unless options say FocusVisible.
+		e.setFocus(id, e.focusVisible || len(options) > 0 && options[0].FocusVisible)
 		if moved && e.focused == id && e.pressed == 0 && (len(options) == 0 || !options[0].PreventScroll) {
 			e.revealFocus = true
 			e.wake()
@@ -2011,9 +2047,13 @@ func (el Element) Focus(options ...FocusOptions) {
 
 // FocusOptions say how Focus and AutoFocus give the focus, as the web's
 // FocusOptions: PreventScroll leaves the scroll containers around the
-// element where they are.
+// element where they are, and FocusVisible shows the focus ring, as Tab
+// would, also when the last input was the pointer: a focus moved by a
+// gamepad or a remote, which the app handles itself. The next press of
+// the pointer that moves the focus hides it.
 type FocusOptions struct {
 	PreventScroll bool
+	FocusVisible  bool
 }
 
 // Ref keeps the element in r, to reach it from elsewhere.

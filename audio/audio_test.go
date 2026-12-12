@@ -855,7 +855,11 @@ func liveOutput(t *testing.T, open openDeviceFunc) {
 		mu.Lock()
 		testMode = true
 		mu.Unlock()
-		wait.Until(t, "the output to close", func() bool { return OutputRate() == 0 })
+		// The output closes and waits for a voice, which with testMode it
+		// will not take: OutputRate alone also reads 0 between opening a
+		// device of this test and storing its rate, after which the
+		// output would play on into this test's device in the next test.
+		wait.Until(t, "the output to park", parked.Load)
 		openOutput = openDevice
 	})
 }
