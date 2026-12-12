@@ -301,6 +301,12 @@ func newList[T any, K comparable](c *Context, key func(T) K, style, rowStyle sty
 		if r == nil {
 			return
 		}
+		// The list takes the keyboard focus, as Finder's and Explorer's
+		// do, so the keys act on the rows the menu acts on, as the paste
+		// key on what the menu cut.
+		if e := c.e; !e.within(e.focused, el.id) {
+			e.setFocus(el.id, false)
+		}
 		if rx := c.e.ext[r.node]; rx != nil && rx.menuPress != nil {
 			return
 		}
@@ -692,8 +698,8 @@ func (l *ListElement[T, K]) Reveal(i int, y, h float32) {
 	if l.Valid() {
 		v := l.v
 		v.held = nil
-		v.want, v.wantPart, v.wantY, v.wantH = i, true, y, h
 		v.takeOver()
+		v.want, v.wantPart, v.wantY, v.wantH, v.wantFrames = i, true, y, h, 0
 		v.e.mark(v.id, dirtyWindow|dirtyPaint|dirtyAccess)
 	}
 }
