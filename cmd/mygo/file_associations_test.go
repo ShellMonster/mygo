@@ -47,7 +47,7 @@ func TestFileAssociationPlatformsConsumers(t *testing.T) {
 		}
 	}
 
-	reg, unreg := nsisAssociations(c, "Notes.exe")
+	reg, unreg, _ := nsisAssociations(c, "Notes.exe")
 	for _, want := range []string{"\\.md\\OpenWithProgids", "\\.win\\OpenWithProgids"} {
 		if !strings.Contains(reg, want) {
 			t.Errorf("NSIS registration lacks %q:\n%s", want, reg)
@@ -61,7 +61,7 @@ func TestFileAssociationPlatformsConsumers(t *testing.T) {
 	if !strings.Contains(unreg, `DeleteRegValue HKCU "Software\Classes\.win\OpenWithProgids"`) {
 		t.Errorf("NSIS unregistration lacks the windows association:\n%s", unreg)
 	}
-	if reg, unreg := nsisAssociations(&Config{Identifier: "com.example.notes", FileAssociations: []FileAssociation{{Ext: []string{"mac"}, Platforms: []string{"darwin"}}}}, "Notes.exe"); reg != "" || unreg != "" {
+	if reg, unreg, _ := nsisAssociations(&Config{Identifier: "com.example.notes", FileAssociations: []FileAssociation{{Ext: []string{"mac"}, Platforms: []string{"darwin"}}}}, "Notes.exe"); reg != "" || unreg != "" {
 		t.Errorf("filtered NSIS associations = %q / %q, want empty", reg, unreg)
 	}
 
@@ -100,7 +100,7 @@ func TestFileAssociationPlatformsLinuxPackages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		deb, err := writeDeb(c, stage, "notes", "amd64", entries)
+		deb, err := writeDeb(c, stage, "notes", "amd64", entries, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +116,7 @@ func TestFileAssociationPlatformsLinuxPackages(t *testing.T) {
 
 		rpm, lookErr := exec.LookPath("rpm")
 		if lookErr == nil {
-			written, err := writeRpm(c, stage, "notes", "amd64", entries)
+			written, err := writeRpm(c, stage, "notes", "amd64", entries, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
