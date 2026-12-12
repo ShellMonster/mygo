@@ -80,9 +80,10 @@ type app struct {
 	ready chan struct{}
 	mu    sync.Mutex
 	posts []func()
+	urls  []string
+	files []string
 	// themes counts ThemeChanged.
 	themes atomic.Int32
-	opened chan []string
 }
 
 func (a *app) Ready() { close(a.ready) }
@@ -95,14 +96,22 @@ func (a *app) Dispatch() {
 		f()
 	}
 }
-func (a *app) QuitRequested() bool                               { return true }
-func (a *app) Terminating()                                      {}
-func (a *app) HotkeyBound(int, string)                           {}
-func (a *app) Activated(bool)                                    {}
-func (a *app) DidBecomeActive()                                  {}
-func (a *app) DidResignActive()                                  {}
-func (a *app) OpenURLs([]string)                                 {}
-func (a *app) OpenFiles(files []string)                          { a.opened <- append([]string(nil), files...) }
+func (a *app) QuitRequested() bool     { return true }
+func (a *app) Terminating()            {}
+func (a *app) HotkeyBound(int, string) {}
+func (a *app) Activated(bool)          {}
+func (a *app) DidBecomeActive()        {}
+func (a *app) DidResignActive()        {}
+func (a *app) OpenURLs(urls []string) {
+	a.mu.Lock()
+	a.urls = append(a.urls, urls...)
+	a.mu.Unlock()
+}
+func (a *app) OpenFiles(files []string) {
+	a.mu.Lock()
+	a.files = append(a.files, files...)
+	a.mu.Unlock()
+}
 func (a *app) MenuItemClicked(int)                               {}
 func (a *app) ThemeChanged()                                     { a.themes.Add(1) }
 func (a *app) DisplaysChanged()                                  {}
@@ -128,7 +137,7 @@ func startBackendApp(t *testing.T) (*Backend, *fakeHost, *app) {
 	t.Cleanup(func() { theHost = nil })
 	b := New()
 	h.b = b
-	a := &app{b: b, ready: make(chan struct{}), opened: make(chan []string, 8)}
+	a := &app{b: b, ready: make(chan struct{})}
 	inited := make(chan error, 1)
 	go func() {
 		if err := b.Init(a, platform.AppOptions{}); err != nil {
@@ -138,7 +147,7 @@ func startBackendApp(t *testing.T) (*Backend, *fakeHost, *app) {
 		inited <- nil
 		b.Run()
 	}()
-	if err := <-inited; err != nil {
+	if err := wait.For(t, "the app to be initialized", inited); err != nil {
 		t.Fatal(err)
 	}
 	wait.For(t, "the app to be ready", a.ready)
@@ -148,17 +157,26 @@ func startBackendApp(t *testing.T) (*Backend, *fakeHost, *app) {
 
 // TestOpenFilesEvent keeps all staged paths in one OnOpenFile delivery.
 func TestOpenFilesEvent(t *testing.T) {
-	_, _, a := startBackendApp(t)
-	deliver(encodeEvent(func(w *wire.Writer) {
-		w.Uvarint(wire.EventOpenURLs)
-		w.Strings([]string{
-			"file:///cache/shared/one%20file.md",
-			"file:///cache/shared/中文.md",
-			"file:///cache/shared/100%2520.md",
-			"file://localhost/cache/shared/localhost.md",
-		})
-	}), true)
-	got := wait.For(t, "the opened files", a.opened)
+	_, h, a := startBackendApp(t)
+	h.onUI(func() {
+		deliver(encodeEvent(func(w *wire.Writer) {
+			w.Uvarint(wire.EventOpenURLs)
+			w.Strings([]string{
+				"file:///cache/shared/one%20file.md",
+				"file:///cache/shared/中文.md",
+				"file:///cache/shared/100%2520.md",
+				"file://localhost/cache/shared/localhost.md",
+			})
+		}), true)
+	})
+	wait.Until(t, "the opened files", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.files) == 4
+	})
+	a.mu.Lock()
+	got := slices.Clone(a.files)
+	a.mu.Unlock()
 	if want := []string{
 		"/cache/shared/one file.md",
 		"/cache/shared/中文.md",
