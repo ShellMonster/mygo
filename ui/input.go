@@ -391,6 +391,12 @@ func (e *engine) event(ev platform.SurfaceEvent) bool {
 		// What the user did is told assistive technology at once
 		// (putOffAccess), as a box they checked.
 		e.accessUrgent = true
+		// It may have changed the focused editor's selection, which the
+		// next frame offers as PRIMARY (updatePrimary).
+		e.primaryStale = true
+	case platform.PointerMove:
+		// A drag selects.
+		e.primaryStale = e.primaryStale || e.pressed != 0
 	}
 	if ev.Kind >= platform.PointerMove && ev.Kind <= platform.PointerUp {
 		e.ptr, e.pressure = pointerOf(&ev, e.pressed != 0 || ev.Kind == platform.PointerDown)
@@ -1290,15 +1296,15 @@ func (e *engine) key(k KeyEvent) bool {
 			return true
 		}
 	case k.Key == KeyEscape && (e.focused != 0 || k.Mods == 0 && e.escape != nil):
-		e.setFocus(0, false)
 		// An Escape nothing took is the window's too: a flyout closes on
-		// it (surface.Conn.Escape).
+		// it (surface.Conn.Escape). The focus stays where it is, as in a
+		// browser, and the next Tab goes on from it.
 		if k.Mods == 0 && e.escape != nil && e.escape() {
 			return true
 		}
 		// On a touch screen it is the system's back (Android's), which
-		// goes on to the Back key: letting go of the focus, or a window
-		// closing nothing, is not taking it.
+		// goes on to the Back key: a window closing nothing is not taking
+		// it.
 		return e.touch == nil
 	}
 	// What nothing took scrolls the container around the focus, or under
@@ -1313,9 +1319,16 @@ func (e *engine) activateKey(k KeyEvent) bool {
 	x := e.ext[e.focused]
 	link := k.Key == KeySpace && x != nil && x.role == RoleLink
 	id := e.focused
-	if e.n(id).flags&flagTextInput != 0 || link ||
-		!(k.Key == KeySpace && e.spaceDown(id, k.Repeat) || k.Key == KeyEnter && e.activate(id)) {
+	if e.n(id).flags&flagTextInput != 0 || link || x == nil || x.onClick == nil || e.disabledIn(id, 0) {
 		return false
+	}
+	// The keyboard presses it: its ring shows, and that of what its click
+	// focuses (Focus), as a browser shows them after a key.
+	e.setFocus(id, true)
+	if k.Key == KeySpace {
+		e.spaceDown(id, k.Repeat)
+	} else {
+		e.activate(id)
 	}
 	// A click by the keys hides the tip, as one by the pointer does.
 	if e.tips != nil {

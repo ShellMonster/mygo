@@ -412,6 +412,7 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         case "phone": kb = .phonePad
         case "url": kb = .URL
         case "search": kb = .webSearch
+        case "ascii": kb = .asciiCapable
         default: kb = .default
         }
         let ret: UIReturnKeyType
@@ -761,6 +762,7 @@ final class AccessElement: UIAccessibilityElement {
     // platform.AccessRole and its states, as Go numbers them.
     private enum Role: Int {
         case group = 0, text, button, link, checkBox, radio, toggle, slider, progress, textField, image
+        case popUpButton = 16, menuButton = 28
         case tab = 18, toggleButton = 31, menuItem = 40, heading = 43
     }
 
@@ -785,7 +787,7 @@ final class AccessElement: UIAccessibilityElement {
                 e.accessibilityFrameInContainerSpace = e.box
                 var traits: UIAccessibilityTraits = []
                 switch Role(rawValue: role) {
-                case .button, .toggleButton, .menuItem, .tab, .checkBox, .radio, .toggle: traits.insert(.button)
+                case .button, .popUpButton, .menuButton, .toggleButton, .menuItem, .tab, .checkBox, .radio, .toggle: traits.insert(.button)
                 case .link: traits.insert(.link)
                 case .slider: traits.insert(.adjustable)
                 case .image: traits.insert(.image)
