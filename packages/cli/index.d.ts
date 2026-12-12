@@ -125,7 +125,7 @@ export interface Config {
   resourcesExclude?: string[];
   /** The URL schemes the app opens, such as `myapp` for `myapp://…`, which reach `App.OnOpenURL`. */
   urlSchemes?: string[];
-  /** The types of files the app opens, which reach `App.OnOpenFile`; on Android they also enable file share targets. */
+  /** The types of files the app opens, which reach `App.OnOpenFile`; on Android they also make the app a target of the Share sheet. */
   fileAssociations?: FileAssociation[];
   /**
    * The catalogs of the app's messages, which make the languages it ships.
@@ -164,9 +164,9 @@ export interface FileAssociation {
   ext: string[];
   /** What the files are, e.g. `"Markdown Document"`. */
   name?: string;
-  /** The MIME type of the files, by which Linux identifies them; the app defines an unregistered one (`x-`) (default: `application/x-<app>-<ext>`). */
+  /** The MIME type of the files, by which Linux and Android identify them; the app defines an unregistered one (`x-`) (default: `application/x-<app>-<ext>`). */
   mimeType?: string;
-  /** The app's role for the files on macOS (default: `"Editor"`). */
+  /** The app's role for the files on macOS and iOS (default: `"Editor"`). */
   role?: "Editor" | "Viewer";
 }
 

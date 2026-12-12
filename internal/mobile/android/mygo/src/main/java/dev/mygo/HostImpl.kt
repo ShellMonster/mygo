@@ -64,8 +64,6 @@ object HostImpl : HostCalls {
     /** Whether Android made the Activity again after ending the process. */
     var restoring = false
 
-    private val sharedFilesLock = Any()
-
     // What covers the screen's edges, in pixels: the system's bars and
     // the cutout, and the keyboard.
     var bars = androidx.core.graphics.Insets.NONE
@@ -299,71 +297,28 @@ object HostImpl : HostCalls {
         return unique
     }
 
+    /**
+     * Opens files shared with the app or opened with it: provider documents
+     * are copied first, as Dialog.Open copies them, since phones give apps
+     * no paths of other apps' documents. A share gets a directory of its
+     * own, so files keep their names.
+     */
     private fun openFilesFromUris(uris: List<Uri>) {
         Thread {
-            val paths = uris.mapNotNull(::stageUri)
-            if (paths.isNotEmpty()) {
-                Go.send(Event.openURLs(paths.map { Uri.fromFile(File(it)).toString() }))
+            val dir = File(app.cacheDir, "shared/${System.nanoTime()}")
+            val paths = uris.mapNotNull { uri ->
+                when (uri.scheme?.lowercase(Locale.ROOT)) {
+                    "file" -> uri.path
+                    "content" -> try {
+                        copyToFile(uri, dir).absolutePath
+                    } catch (_: Exception) {
+                        null
+                    }
+                    else -> null
+                }
             }
+            if (paths.isNotEmpty()) Go.send(Event.openURLs(paths.map { Uri.fromFile(File(it)).toString() }))
         }.start()
-    }
-
-    private fun stageUri(uri: Uri): String? {
-        when (uri.scheme?.lowercase(Locale.ROOT)) {
-            "file" -> return uri.path
-            "content" -> Unit
-            else -> return null
-        }
-        val directory = File(app.cacheDir, "shared")
-        if (!directory.exists() && !directory.mkdirs()) return null
-        val name = safeSharedFileName(sharedFileName(uri))
-        val destination = try {
-            reserveSharedFile(directory, name)
-        } catch (_: Exception) {
-            return null
-        }
-        return try {
-            val input = app.contentResolver.openInputStream(uri) ?: throw IllegalStateException("no content")
-            input.use { source -> destination.outputStream().use { target -> source.copyTo(target) } }
-            destination.absolutePath
-        } catch (_: Exception) {
-            destination.delete()
-            null
-        }
-    }
-
-    private fun sharedFileName(uri: Uri): String? {
-        return try {
-            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val i = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (i >= 0) cursor.getString(i) else null
-                } else null
-            }
-        } catch (_: Exception) {
-            null
-        } ?: uri.lastPathSegment
-    }
-
-    private fun safeSharedFileName(raw: String?): String {
-        val name = (raw ?: "").replace('/', '_').replace('\\', '_').replace('\u0000', '_')
-            .filterNot { it.isISOControl() }.trim()
-        return if (name.isEmpty() || name == "." || name == "..") "shared" else name
-    }
-
-    private fun reserveSharedFile(directory: File, name: String): File {
-        synchronized(sharedFilesLock) {
-            val dot = name.lastIndexOf('.')
-            val stem = if (dot > 0) name.substring(0, dot) else name
-            val suffix = if (dot > 0) name.substring(dot) else ""
-            var n = 0
-            while (true) {
-                val candidate = File(directory, if (n == 0) name else "$stem-$n$suffix")
-                if (candidate.createNewFile()) return candidate
-                if (!candidate.exists()) throw IllegalStateException("cannot create shared file")
-                n++
-            }
-        }
     }
 
     /** Go presented its first frame on a window's surface, as it was made or made anew. */

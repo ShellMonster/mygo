@@ -306,9 +306,17 @@ func (t *iosToolchain) infoPlist(c *Config, exe string) (map[string]any, error) 
 		}
 		m["CFBundleURLTypes"] = []any{map[string]any{"CFBundleURLName": c.Identifier, "CFBundleURLSchemes": schemes}}
 	}
-	if docs := mobileDocumentTypes(c.FileAssociations); len(docs) > 0 {
+	if docs, exported, imported := iosDocumentTypes(c, systemTypeForExtension); len(docs) > 0 {
 		m["CFBundleDocumentTypes"] = docs
+		// The Files app hands the app the document where it is, rather than
+		// a copy in its Inbox: the host gets access to it as it opens it.
 		m["LSSupportsOpeningDocumentsInPlace"] = true
+		if len(exported) > 0 {
+			m["UTExportedTypeDeclarations"] = exported
+		}
+		if len(imported) > 0 {
+			m["UTImportedTypeDeclarations"] = imported
+		}
 	}
 	if c.Copyright != "" {
 		m["NSHumanReadableCopyright"] = c.Copyright
@@ -316,9 +324,15 @@ func (t *iosToolchain) infoPlist(c *Config, exe string) (map[string]any, error) 
 	return m, nil
 }
 
-func mobileDocumentTypes(associations []FileAssociation) []any {
-	var docs []any
-	for _, fa := range associations {
+// iosDocumentTypes are the document types of the app's file associations
+// for its Info.plist, with the declarations of the types the system doesn't
+// know. iOS matches documents by type, not extension
+// (CFBundleTypeExtensions is for macOS): an association names the system's
+// type of its extensions where there is one, as net.daringfireball.markdown
+// for md, else a type of the app's (<identifier>.<extension>), exported
+// when the app defines the MIME type and imported otherwise.
+func iosDocumentTypes(c *Config, systemType func(ext string) string) (docs, exported, imported []any) {
+	for _, fa := range c.FileAssociations {
 		if len(fa.Ext) == 0 {
 			continue
 		}
@@ -330,22 +344,54 @@ func mobileDocumentTypes(associations []FileAssociation) []any {
 		if name == "" {
 			name = strings.ToUpper(fa.Ext[0]) + " file"
 		}
-		exts := make([]any, len(fa.Ext))
-		for i, ext := range fa.Ext {
-			exts[i] = ext
+		var types []any
+		for _, ext := range fa.Ext {
+			if t := systemType(ext); t != "" && !slices.Contains(types, any(t)) {
+				types = append(types, t)
+			}
 		}
-		doc := map[string]any{
-			"CFBundleTypeName":       name,
-			"CFBundleTypeRole":       role,
-			"LSHandlerRank":          "Default",
-			"CFBundleTypeExtensions": exts,
+		if len(types) == 0 {
+			id := c.Identifier + "." + utiPart(strings.ToLower(fa.Ext[0]))
+			mime, own := c.mimeType(fa)
+			exts := make([]any, len(fa.Ext))
+			for i, ext := range fa.Ext {
+				exts[i] = ext
+			}
+			decl := map[string]any{
+				"UTTypeIdentifier":  id,
+				"UTTypeDescription": name,
+				"UTTypeConformsTo":  []any{"public.data", "public.content"},
+				"UTTypeTagSpecification": map[string]any{
+					"public.filename-extension": exts,
+					"public.mime-type":          []any{mime},
+				},
+			}
+			if own {
+				exported = append(exported, decl)
+			} else {
+				imported = append(imported, decl)
+			}
+			types = []any{id}
 		}
-		if fa.MimeType != "" {
-			doc["CFBundleTypeMIMETypes"] = []any{fa.MimeType}
-		}
-		docs = append(docs, doc)
+		docs = append(docs, map[string]any{
+			"CFBundleTypeName":   name,
+			"CFBundleTypeRole":   role,
+			"LSHandlerRank":      "Default",
+			"LSItemContentTypes": types,
+		})
 	}
-	return docs
+	return docs, exported, imported
+}
+
+// utiPart makes s a part of a uniform type identifier, which has only
+// ASCII letters, digits, hyphens and dots.
+func utiPart(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 128 && (r == '-' || r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return r
+		}
+		return '-'
+	}, s)
 }
 
 func stringsContain(list []string, s string) bool {

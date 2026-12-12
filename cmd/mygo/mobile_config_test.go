@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -244,6 +245,49 @@ func TestAndroidManifestEscapesFileAssociationMIMEType(t *testing.T) {
 	}
 }
 
+func TestIOSDocumentTypes(t *testing.T) {
+	system := map[string]string{"md": "net.daringfireball.markdown", "markdown": "net.daringfireball.markdown", "json": "public.json"}
+	c := &Config{Slug: "notes", Identifier: "com.example.notes", FileAssociations: []FileAssociation{
+		{Ext: []string{"md", "markdown"}, Name: "Markdown", MimeType: "text/markdown"},
+		{Ext: []string{"note"}, Role: "Viewer"},
+		{Ext: []string{"Ab_c"}, MimeType: "application/vnd.example"},
+		{Ext: []string{"json"}},
+		{Name: "no extensions"},
+	}}
+	docs, exported, imported := iosDocumentTypes(c, func(ext string) string { return system[ext] })
+	want := []any{
+		map[string]any{"CFBundleTypeName": "Markdown", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Default",
+			"LSItemContentTypes": []any{"net.daringfireball.markdown"}},
+		map[string]any{"CFBundleTypeName": "NOTE file", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Default",
+			"LSItemContentTypes": []any{"com.example.notes.note"}},
+		map[string]any{"CFBundleTypeName": "AB_C file", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Default",
+			"LSItemContentTypes": []any{"com.example.notes.ab-c"}},
+		map[string]any{"CFBundleTypeName": "JSON file", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Default",
+			"LSItemContentTypes": []any{"public.json"}},
+	}
+	if !reflect.DeepEqual(docs, want) {
+		t.Errorf("document types\n%#v\nwant\n%#v", docs, want)
+	}
+	wantExported := []any{map[string]any{
+		"UTTypeIdentifier": "com.example.notes.note", "UTTypeDescription": "NOTE file",
+		"UTTypeConformsTo": []any{"public.data", "public.content"},
+		"UTTypeTagSpecification": map[string]any{
+			"public.filename-extension": []any{"note"}, "public.mime-type": []any{"application/x-notes-note"}},
+	}}
+	if !reflect.DeepEqual(exported, wantExported) {
+		t.Errorf("exported types\n%#v\nwant\n%#v", exported, wantExported)
+	}
+	wantImported := []any{map[string]any{
+		"UTTypeIdentifier": "com.example.notes.ab-c", "UTTypeDescription": "AB_C file",
+		"UTTypeConformsTo": []any{"public.data", "public.content"},
+		"UTTypeTagSpecification": map[string]any{
+			"public.filename-extension": []any{"Ab_c"}, "public.mime-type": []any{"application/vnd.example"}},
+	}}
+	if !reflect.DeepEqual(imported, wantImported) {
+		t.Errorf("imported types\n%#v\nwant\n%#v", imported, wantImported)
+	}
+}
+
 func TestIOSInfoPlistFileAssociations(t *testing.T) {
 	if _, err := exec.LookPath("xcrun"); err != nil {
 		t.Skip("xcrun is not installed")
@@ -256,8 +300,12 @@ func TestIOSInfoPlistFileAssociations(t *testing.T) {
 	if err != nil {
 		t.Skipf("iOS SDK is not installed: %v", err)
 	}
-	if _, ok := info["CFBundleDocumentTypes"]; !ok {
-		t.Error("Info.plist lacks CFBundleDocumentTypes")
+	docs, _ := info["CFBundleDocumentTypes"].([]any)
+	if len(docs) != 1 {
+		t.Fatalf("document types %#v", info["CFBundleDocumentTypes"])
+	}
+	if types := docs[0].(map[string]any)["LSItemContentTypes"]; !reflect.DeepEqual(types, []any{"net.daringfireball.markdown"}) {
+		t.Errorf("Markdown documents are of types %#v", types)
 	}
 	if info["LSSupportsOpeningDocumentsInPlace"] != true {
 		t.Errorf("documents are not opened in place: %#v", info["LSSupportsOpeningDocumentsInPlace"])

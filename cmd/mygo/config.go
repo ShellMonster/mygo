@@ -106,8 +106,8 @@ type Config struct {
 	// mygo.App.RegisterURLScheme where there is no installer.
 	URLSchemes []string `json:"urlSchemes"`
 	// FileAssociations are the types of files the app opens, which reach
-	// mygo.App.OnOpenFile. On Android they also register the app as a share
-	// target for one or many files of these MIME types.
+	// mygo.App.OnOpenFile. On Android they also make the app a target of
+	// the Share sheet for one or many files of their MIME types.
 	FileAssociations []FileAssociation `json:"fileAssociations"`
 	// I18n configures the catalogs of the app's messages, which make the
 	// languages it ships. Without it, the app ships English only.
@@ -165,11 +165,11 @@ type FileAssociation struct {
 	Ext []string `json:"ext"`
 	// Name describes the files, e.g. "Markdown Document".
 	Name string `json:"name"`
-	// MimeType of the files. Linux identifies files by it; the app defines
+	// MimeType of the files. Linux and Android identify files by it; the app defines
 	// an unregistered one (x-), and without one
 	// application/x-<name>-<first extension>.
 	MimeType string `json:"mimeType"`
-	// Role is "Editor" (default) or "Viewer" (macOS).
+	// Role is "Editor" (default) or "Viewer" (macOS and iOS).
 	Role string `json:"role"`
 }
 
