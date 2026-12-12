@@ -1397,7 +1397,7 @@ inside a handler/effect. Capture `c` before launching a goroutine.
 
   ```go
   if u := tt.Untracked(); len(u) > 0 {
-	t.Fatalf("untracked signal reads: %v", u)
+  	t.Fatalf("untracked signal reads: %v", u)
   }
   ```
 

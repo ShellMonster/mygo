@@ -335,10 +335,10 @@ ui.Button("Move").OnClick(func() { x.Set(200) })
   ```go
   open := ui.NewSignal(false)
   height := ui.AnimateTo(func() float32 {
-	if open.Get() {
-		return 240
-	}
-	return 0
+  	if open.Get() {
+  		return 240
+  	}
+  	return 0
   }, ui.Smooth)
   ```
 

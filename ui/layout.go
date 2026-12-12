@@ -139,7 +139,7 @@ func (e *engine) nextKid(c, p nodeID) nodeID { return e.flowFrom(e.after(c, p), 
 // firstKidCommit and nextKidCommit walk id's children in the flow while
 // committing a layout, clearing layout dirty bits on any groups traversed
 // so single-dirty-child tracking starts clean on subsequent frames.
-func (e *engine) firstKidCommit(p nodeID) nodeID   { return e.flowFrom(e.n(p).first, p, true) }
+func (e *engine) firstKidCommit(p nodeID) nodeID { return e.flowFrom(e.n(p).first, p, true) }
 func (e *engine) nextKidCommit(c, p nodeID) nodeID { return e.flowFrom(e.after(c, p), p, true) }
 
 func (e *engine) flowFrom(c, p nodeID, commit bool) nodeID {

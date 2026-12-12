@@ -47,10 +47,10 @@ type Transform struct {
   own laid-out width and height, as CSS's `translate(-50%, -100%)`:
   ```go
   ui.Box().Style(
-	s.Position(s.Absolute),
-	s.Left(at.X),
-	s.Top(at.Y-8),
-	s.TranslatePercent(-50, -100),
+  	s.Position(s.Absolute),
+  	s.Left(at.X),
+  	s.Top(at.Y-8),
+  	s.TranslatePercent(-50, -100),
   ).Children(callout)
   ```
 - `Scale` scales uniformly around the origin (`0` keeps size `1`).

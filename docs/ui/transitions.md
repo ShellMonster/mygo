@@ -171,11 +171,11 @@ The layout of what leaves:
 
   ```go
   var toastStyle = s.Of(
-	s.Background(s.Palette.Surface),
-	s.Padding(12),
-	ui.Animate(&ui.Transition{Animation: ui.Smooth}),
-	s.Enter(s.Opacity(0), s.Blur(8)),
-	s.Exit(s.Opacity(0), s.Blur(8), s.TranslatePercent(0, 20)),
+  	s.Background(s.Palette.Surface),
+  	s.Padding(12),
+  	ui.Animate(&ui.Transition{Animation: ui.Smooth}),
+  	s.Enter(s.Opacity(0), s.Blur(8)),
+  	s.Exit(s.Opacity(0), s.Blur(8), s.TranslatePercent(0, 20)),
   )
   ```
 - `ExitDuration`, `ExitEase` and `ExitDelay` time the way out apart from

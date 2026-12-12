@@ -12,6 +12,6 @@ index de109c421..c342ffc11 100644
 +	if fzFixedText {
 +		return text.NewFixed()
 +	}
-	p := &testerTexts
-	p.mu.Lock()
-	var s *text.System
+ 	p := &testerTexts
+ 	p.mu.Lock()
+ 	var s *text.System

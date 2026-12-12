@@ -960,7 +960,7 @@ func (e *engine) flex(id nodeID, s *cstyle, cw, ch float32, commit, sx, sy bool,
 	} else {
 		c = e.firstKid(id)
 	}
-	for c != 0 {
+	for ; c != 0; {
 		nextC := nodeID(0)
 		if commit {
 			nextC = e.nextKidCommit(c, id)

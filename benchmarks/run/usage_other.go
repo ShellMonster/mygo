@@ -15,9 +15,7 @@ type usage struct {
 }
 
 // usageOf is implemented on macOS and Windows.
-func usageOf(int) (usage, error) {
-	return usage{}, errors.New("the comparison runs on macOS or Windows")
-}
+func usageOf(int) (usage, error) { return usage{}, errors.New("the comparison runs on macOS or Windows") }
 
 func windowOnScreen(int) bool { return false }
 

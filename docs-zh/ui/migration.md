@@ -916,7 +916,7 @@ ui.Spans(tokens)
 
   ```go
   if u := tt.Untracked(); len(u) > 0 {
-	t.Fatalf("untracked signal reads: %v", u)
+  	t.Fatalf("untracked signal reads: %v", u)
   }
   ```
 

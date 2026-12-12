@@ -87,7 +87,7 @@ opts.OnLink = func(url string) { openLink(url) }
 
   ```go
   opts.LinkColor = func(dest string) (markdown.Color, bool) {
-	return s.Hex("#6b7280"), isCitation(dest)
+  	return s.Hex("#6b7280"), isCitation(dest)
   }
   ```
 

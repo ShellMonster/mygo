@@ -42,7 +42,7 @@ ui.Sidebar(mailbox, func() {
 
   ```go
   ui.SidebarSectionWith("Feeds", nil, ui.SidebarSectionOptions{
-	Action: &ui.SidebarAction{Icon: plusIcon, Label: "New Feed", OnClick: newFeed},
+  	Action: &ui.SidebarAction{Icon: plusIcon, Label: "New Feed", OnClick: newFeed},
   }, func() { ... })
   ```
 

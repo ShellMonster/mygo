@@ -42,10 +42,10 @@ type Transform struct {
 - `XPercent` 和 `YPercent` 按元素自身布局后宽度和高度的百分比平移，如 CSS 的 `translate(-50%, -100%)`：
   ```go
   ui.Box().Style(
-	s.Position(s.Absolute),
-	s.Left(at.X),
-	s.Top(at.Y-8),
-	s.TranslatePercent(-50, -100),
+  	s.Position(s.Absolute),
+  	s.Left(at.X),
+  	s.Top(at.Y-8),
+  	s.TranslatePercent(-50, -100),
   ).Children(callout)
   ```
 - `Scale` 围绕原点等比缩放（`0` 保持尺寸为 `1`）。

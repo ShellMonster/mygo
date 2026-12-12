@@ -108,3 +108,4 @@ func TestWidestPlainASCIIMatchesEngine(t *testing.T) {
 		}
 	}
 }
+

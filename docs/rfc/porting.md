@@ -2188,3 +2188,4 @@ rewrites pre-1.0's `RichText(c, spans...)` of span literals and its
 their `Style`, and leaves TODOs at the rest; uivet runs `RichText`'s
 content as a build function. The gallery's text page and the docs'
 link demo compose their sentences.
+

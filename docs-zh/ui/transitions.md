@@ -119,11 +119,11 @@ var popupStyle = s.Of(
 
   ```go
   var toastStyle = s.Of(
-	s.Background(s.Palette.Surface),
-	s.Padding(12),
-	ui.Animate(&ui.Transition{Animation: ui.Smooth}),
-	s.Enter(s.Opacity(0), s.Blur(8)),
-	s.Exit(s.Opacity(0), s.Blur(8), s.TranslatePercent(0, 20)),
+  	s.Background(s.Palette.Surface),
+  	s.Padding(12),
+  	ui.Animate(&ui.Transition{Animation: ui.Smooth}),
+  	s.Enter(s.Opacity(0), s.Blur(8)),
+  	s.Exit(s.Opacity(0), s.Blur(8), s.TranslatePercent(0, 20)),
   )
   ```
 - `ExitDuration`、`ExitEase` 和 `ExitDelay` 为离场单独设定时间，与入场分开（`ExitDelay` 为负时不等待动画的 `Delay`）。

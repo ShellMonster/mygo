@@ -147,10 +147,10 @@ st.OnInput = func(ev editor.InputEvent) bool {
 
   ```go
   st.Scrollbar = editor.ScrollbarStyle{
-	TrackWidth: 14, ThumbWidth: 14, Square: true, Flush: true, MinLength: 20,
-	Thumb:  s.RGBA(121, 121, 121, 0.4),
-	Hover:  s.RGBA(100, 100, 100, 0.7),
-	Active: s.RGBA(191, 191, 191, 0.4),
+  	TrackWidth: 14, ThumbWidth: 14, Square: true, Flush: true, MinLength: 20,
+  	Thumb:  s.RGBA(121, 121, 121, 0.4),
+  	Hover:  s.RGBA(100, 100, 100, 0.7),
+  	Active: s.RGBA(191, 191, 191, 0.4),
   }
   ```
 

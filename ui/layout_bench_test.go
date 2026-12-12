@@ -206,7 +206,7 @@ func BenchmarkLayoutWrapChipsResize(b *testing.B) {
 	tt := NewTester(func() {
 		Row().Style(sty.Width(sty.Fill), sty.Height(sty.Fill), sty.Wrap(true), sty.GapX(6), sty.GapY(6), sty.Padding(12)).Children(func() {
 			for i := range 500 {
-				Box().Style(sty.Width(float32(40+(i*17)%60)), sty.Height(24))
+				Box().Style(sty.Width(float32(40 + (i*17)%60)), sty.Height(24))
 			}
 		})
 	}, 800, 600)
@@ -225,7 +225,7 @@ func BenchmarkLayoutGridResize(b *testing.B) {
 			sty.Columns(sty.Tracks(sty.Fixed(80), sty.Fr(1), sty.Fr(2), sty.FitContent(), sty.Fr(1))),
 			sty.Gap(8), sty.Padding(8)).Children(func() {
 			for i := range 500 {
-				Box().Style(sty.Width(float32(30+(i%5)*10)), sty.Height(24))
+				Box().Style(sty.Width(float32(30 + (i%5)*10)), sty.Height(24))
 			}
 		})
 	}, 900, 600)

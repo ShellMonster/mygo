@@ -58,16 +58,16 @@ ui.Column().
 
   ```go
   ui.Box().Ref(&timeline).
-	OnDragMove(func(_ *Clip, at ui.Point) {
-		x, _, _ := timeline.WindowToLocal(at.X, at.Y)
-		insertAt.Set(slotAt(x))
-	}).
-	OnDragOver(func(_ *Clip, in bool) {
-		if !in {
-			insertAt.Set(-1)
-		}
-	}).
-	OnDrop(func(c *Clip, _ ui.Point) { insert(c, insertAt.Peek()) })
+  	OnDragMove(func(_ *Clip, at ui.Point) {
+  		x, _, _ := timeline.WindowToLocal(at.X, at.Y)
+  		insertAt.Set(slotAt(x))
+  	}).
+  	OnDragOver(func(_ *Clip, in bool) {
+  		if !in {
+  			insertAt.Set(-1)
+  		}
+  	}).
+  	OnDrop(func(c *Clip, _ ui.Point) { insert(c, insertAt.Peek()) })
   ```
 - **Canceling.** Escape cancels a drag in progress.
 - **Missed drops.** `Element.OnDragMissed(func(at ui.Point))` runs when a
