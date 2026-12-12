@@ -1034,7 +1034,13 @@ func TestEllipsisInlineObjectSpan(t *testing.T) {
 	middleText := "a \uFFFC bbbbbbbbbbbb"
 	middleSpans := EncodeSpans([]Span{{End: 2, Size: custom.Size, Weight: custom.Weight}, {End: 3, ObjectWidth: 24, ObjectHeight: 24}})
 	s.UseTruncateMiddle()
-	middleWidth := float32(70)
+	middleFull := s.Layout(Params{Text: middleText, Style: style, Spans: middleSpans})
+	middleWidth := customMark.Width
+	for _, g := range middleFull.Lines[0].Glyphs {
+		if g.Cluster < 3 || g.Cluster >= len([]rune(middleText))-2 {
+			middleWidth += g.Advance
+		}
+	}
 	middle := s.Layout(Params{Text: middleText, Style: style, Spans: middleSpans, Width: middleWidth, MaxLines: 1, TruncateMiddle: true})
 	var middleMark *Glyph
 	var middleObject *Glyph
