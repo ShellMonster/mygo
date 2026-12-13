@@ -2,6 +2,10 @@ package mygo
 
 import (
 	"errors"
+	"net/url"
+	"strings"
+	"sync"
+	"unicode"
 
 	"github.com/egoist/mygo/internal/platform"
 )
@@ -129,14 +133,6 @@ type ShareOptions struct {
 	X, Y float64
 }
 
-// IncomingShare is an Android share received by the app. Files are private
-// staged copies the app can read. Text and URL are optional.
-type IncomingShare struct {
-	Files []string
-	Text  string
-	URL   string
-}
-
 // Share shows the system's share sheet: UIActivityViewController on iOS, and
 // the chooser of ACTION_SEND on Android. It returns once the sheet shows;
 // desktops report errors.ErrUnsupported.
@@ -154,6 +150,59 @@ func Share(o ShareOptions) error {
 		return errLoopStopped
 	}
 	return await(ch)
+}
+
+// IncomingShare is the text or link Android sent to [Application.OnOpenShare].
+type IncomingShare struct {
+	// Text is the original text, including any link in it.
+	Text string
+	// URL is the shared HTTP or HTTPS link, or Text trimmed of surrounding
+	// space if the whole text is such a link.
+	URL string
+}
+
+var openShares struct {
+	once sync.Once
+	listeners[func(IncomingShare)]
+}
+
+// OnOpenShare receives text and links shared with the app on Android.
+// Set android.receiveSharedText to appear in the Share sheet for text/plain.
+// Register before Run to receive a share that launched the app. Attached
+// files reach [Application.OnOpenFile] separately.
+func (a *Application) OnOpenShare(fn func(IncomingShare)) (off func()) {
+	off = openShares.add(fn, false)
+	openShares.once.Do(func() {
+		a.WhenReady(func() {
+			if d, ok := device(); ok {
+				d.OnOpenShare(openShare)
+			}
+		})
+	})
+	return off
+}
+
+func openShare(text, rawURL string) {
+	link := sharedLink(rawURL)
+	if link == "" {
+		link = sharedLink(text)
+	}
+	if link != "" || strings.TrimSpace(text) != "" {
+		fire1(&openShares.listeners, IncomingShare{Text: text, URL: link})
+	}
+}
+
+// A link in a sentence stays text. Only a complete web URL is also a link.
+func sharedLink(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.IndexFunc(s, unicode.IsSpace) >= 0 {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return ""
+	}
+	return s
 }
 
 // BatteryStatus is the state of a device's battery.

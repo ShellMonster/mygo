@@ -80,12 +80,19 @@ type app struct {
 	ready  chan struct{}
 	mu     sync.Mutex
 	posts  []func()
-	shares []platform.IncomingShare
+	urls   []string
+	files  []string
+	shared [][2]string
 	// themes counts ThemeChanged.
 	themes atomic.Int32
 }
 
-func (a *app) Ready() { close(a.ready) }
+func (a *app) Ready() {
+	a.b.OnOpenShare(func(text, url string) {
+		a.shared = append(a.shared, [2]string{text, url})
+	})
+	close(a.ready)
+}
 func (a *app) Dispatch() {
 	a.mu.Lock()
 	posts := a.posts
@@ -101,11 +108,14 @@ func (a *app) HotkeyBound(int, string) {}
 func (a *app) Activated(bool)          {}
 func (a *app) DidBecomeActive()        {}
 func (a *app) DidResignActive()        {}
-func (a *app) OpenURLs([]string)       {}
-func (a *app) OpenFiles([]string)      {}
-func (a *app) OpenShare(share platform.IncomingShare) {
+func (a *app) OpenURLs(urls []string) {
 	a.mu.Lock()
-	a.shares = append(a.shares, share)
+	a.urls = append(a.urls, urls...)
+	a.mu.Unlock()
+}
+func (a *app) OpenFiles(files []string) {
+	a.mu.Lock()
+	a.files = append(a.files, files...)
 	a.mu.Unlock()
 }
 func (a *app) MenuItemClicked(int)                               {}
@@ -143,12 +153,44 @@ func startBackendApp(t *testing.T) (*Backend, *fakeHost, *app) {
 		inited <- nil
 		b.Run()
 	}()
-	if err := <-inited; err != nil {
+	if err := wait.For(t, "the app to be initialized", inited); err != nil {
 		t.Fatal(err)
 	}
 	wait.For(t, "the app to be ready", a.ready)
 	t.Cleanup(b.Quit)
 	return b, h, a
+}
+
+// TestOpenFilesEvent keeps all staged paths in one OnOpenFile delivery.
+func TestOpenFilesEvent(t *testing.T) {
+	_, h, a := startBackendApp(t)
+	h.onUI(func() {
+		deliver(encodeEvent(func(w *wire.Writer) {
+			w.Uvarint(wire.EventOpenURLs)
+			w.Strings([]string{
+				"file:///cache/shared/one%20file.md",
+				"file:///cache/shared/中文.md",
+				"file:///cache/shared/100%2520.md",
+				"file://localhost/cache/shared/localhost.md",
+			})
+		}), true)
+	})
+	wait.Until(t, "the opened files", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.files) == 4
+	})
+	a.mu.Lock()
+	got := slices.Clone(a.files)
+	a.mu.Unlock()
+	if want := []string{
+		"/cache/shared/one file.md",
+		"/cache/shared/中文.md",
+		"/cache/shared/100%20.md",
+		"/cache/shared/localhost.md",
+	}; !slices.Equal(got, want) {
+		t.Fatalf("opened files %q, want %q", got, want)
+	}
 }
 
 // onMain runs f on the backend's main thread and waits for it.
@@ -178,29 +220,31 @@ func encodeEvent(f func(w *wire.Writer)) []byte {
 	return w.Buf
 }
 
-func TestOpenShareEventDispatchesTypedPayload(t *testing.T) {
-	_, h, a := startBackendApp(t)
-	h.onUI(func() {
+// Shares sent before startup and while running arrive once each. A file
+// accompanying a caption still opens as a file and a link never opens a URL.
+func TestOpenShare(t *testing.T) {
+	share := func(text, url string) {
 		deliver(encodeEvent(func(w *wire.Writer) {
 			w.Uvarint(wire.EventOpenShare)
-			w.Strings([]string{"/tmp/a.txt", "/tmp/b.txt"})
-			w.String("hello")
-			w.String("https://example.com")
+			w.String(text)
+			w.String(url)
 		}), true)
-	})
-	wait.Until(t, "the share event", func() bool {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return len(a.shares) == 1
-	})
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if len(a.shares) != 1 {
-		t.Fatalf("shares = %d, want 1", len(a.shares))
 	}
-	got := a.shares[0]
-	if !slices.Equal(got.Paths, []string{"/tmp/a.txt", "/tmp/b.txt"}) || got.Text != "hello" || got.URL != "https://example.com" {
-		t.Fatalf("share = %+v", got)
+	current.Store(nil)
+	share("title", "https://example.com")
+	_, h, a := startBackendApp(t)
+	h.onUI(func() {
+		share("caption", "")
+		deliver(encodeEvent(func(w *wire.Writer) {
+			w.Uvarint(wire.EventOpenURLs)
+			w.Strings([]string{"file:///cache/shared/a%20b.txt"})
+		}), true)
+		share("caption", "")
+	})
+	settle(h)
+	want := [][2]string{{"title", "https://example.com"}, {"caption", ""}, {"caption", ""}}
+	if !slices.Equal(a.shared, want) || len(a.urls) != 0 || !slices.Equal(a.files, []string{"/cache/shared/a b.txt"}) {
+		t.Fatalf("shares %q, URLs %q, files %q", a.shared, a.urls, a.files)
 	}
 }
 

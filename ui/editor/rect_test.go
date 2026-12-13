@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -71,6 +72,30 @@ func TestStateTextX(t *testing.T) {
 	r, _ = st.Rect(0)
 	if x := st.TextX(); r.X != x-100 {
 		t.Fatalf("scrolled 100 right, TextX %v and the start of a line %v", x, r.X)
+	}
+}
+
+func TestStateGutterGeometry(t *testing.T) {
+	ct := newEditorTest(t, "", strings.Repeat("x", 400)+"\n|")
+	st := ct.st
+	gutter := st.GutterWidth()
+	if gutter <= 0 || gutter >= st.TextX() {
+		t.Fatalf("gutter width %v, want a positive width short of TextX %v", gutter, st.TextX())
+	}
+	if x := st.ColumnX(0); x != st.TextX() {
+		t.Fatalf("ColumnX(0) = %v, want TextX %v before scrolling", x, st.TextX())
+	}
+	st.SetScrollX(25)
+	ct.tt.Frame()
+	if x := st.ScrollX(); x != 25 {
+		t.Fatalf("horizontal scroll = %v, want 25", x)
+	}
+	if width := st.GutterWidth(); width != gutter {
+		t.Errorf("gutter width after scrolling = %v, want %v", width, gutter)
+	}
+	const col = 12
+	if r, ok := st.Rect(col); !ok || math.Abs(float64(st.ColumnX(col)-r.X)) > 0.01 {
+		t.Errorf("ColumnX(%d) = %v, want the monospaced caret's X (%v, %v)", col, st.ColumnX(col), r.X, ok)
 	}
 }
 
@@ -262,7 +287,7 @@ func TestStateOffsetAt(t *testing.T) {
 		HoverDelay: time.Second,
 		OnHover:    func(r HoverRequest) { hoverReqs = append(hoverReqs, r) },
 	}
-	ttTab := ui.NewTester(func(c *ui.Context) { View(c, stTab).Fill() }, 600, 300)
+	ttTab := newTester(func() { View(stTab).Style(fillStyle) }, 600, 300)
 	ttTab.Frame()
 	ttTab.Frame()
 	r0, _ := stTab.Rect(0)
@@ -284,8 +309,8 @@ func TestStateOffsetAt(t *testing.T) {
 	ct = newEditorTest(t, "", "top\nbottom|")
 	ct.st.SetBlocks([]Block{{
 		Line: 0,
-		Content: func(c *ui.Context, box ui.Element, _ Block) {
-			box.Height(60)
+		Content: func(box ui.Element, _ Block) {
+			box.Style(style.Height(60))
 		},
 	}})
 	ct.tt.Frame()
@@ -304,8 +329,8 @@ func TestStateOffsetAt(t *testing.T) {
 	ct.st.SetReplacements([]Replacement{{Start: standInStart, End: standInEnd}})
 	ct.st.SetBlocks([]Block{{
 		Line: 1,
-		Content: func(c *ui.Context, box ui.Element, _ Block) {
-			box.Height(60)
+		Content: func(box ui.Element, _ Block) {
+			box.Style(style.Height(60))
 		},
 	}})
 	ct.tt.Frame()

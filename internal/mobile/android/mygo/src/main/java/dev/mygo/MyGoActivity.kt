@@ -15,10 +15,6 @@ import androidx.core.view.WindowCompat
 class MyGoActivity : ComponentActivity() {
     private var lastConfig: Configuration? = null
 
-    companion object {
-        private const val SHARE_HANDLED = "mygo.share.handled"
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         DevLibrary.find(this)
         HostImpl.applyNightMode(this)
@@ -47,9 +43,10 @@ class MyGoActivity : ComponentActivity() {
         }
         onBackPressedDispatcher.addCallback(this, back)
         HostImpl.backCallback = back
-        HostImpl.updateBack()
+        // The windows an Activity takes over are shown once its decor is attached.
+        window.decorView.post { HostImpl.updateBack() }
         HostImpl.startGo(this, intent)
-        openIntent(intent)
+        openIntent(intent, openURL = savedInstanceState == null)
     }
 
     /**
@@ -75,10 +72,10 @@ class MyGoActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openIntent(intent)
+        openIntent(intent, openURL = true)
     }
 
-    private fun openIntent(intent: Intent?) {
+    private fun openIntent(intent: Intent?, openURL: Boolean) {
         intent ?: return
         PluginHost.onIntent?.invoke(intent)
         // A notification tapped: once, as the Activity is made again with
@@ -87,11 +84,7 @@ class MyGoActivity : ComponentActivity() {
             intent.removeExtra("mygo.notification")
             Go.send(Event.notificationClicked(it))
         }
-        if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
-            if (intent.getBooleanExtra(SHARE_HANDLED, false)) return
-            intent.putExtra(SHARE_HANDLED, true)
-        }
-        HostImpl.openIntent(intent)
+        if (openURL) HostImpl.openIntent(intent)
     }
 
     override fun onResume() {

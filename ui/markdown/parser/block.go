@@ -185,9 +185,16 @@ func (d *Document) edit(from, to int, text string) {
 	if at < len(d.blocks) {
 		segBase = int(d.blocks[at].segMark)
 	}
-	tail := append([]Block(nil), d.blocks[at:]...)
-	oldSegs := append([]seg(nil), d.segs[segBase:]...)
-	oldDefs := append([]definition(nil), d.defs...)
+	tail := append(d.editTail[:0], d.blocks[at:]...)
+	oldSegs := append(d.editSegs[:0], d.segs[segBase:]...)
+	oldDefs := append(d.editDefs[:0], d.defs...)
+	defer func() {
+		clear(tail)
+		d.editTail = tail[:0]
+		d.editSegs = oldSegs[:0]
+		clear(oldDefs)
+		d.editDefs = oldDefs[:0]
+	}()
 	oldRestart, oldRestartAt, oldTail, oldCut := d.restart, d.restartAt, d.tail, d.cut
 	removed := d.truncate(at, off, false)
 	d.restart, d.restartAt = off, at
