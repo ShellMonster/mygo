@@ -162,7 +162,9 @@ mygo.App.OnOpenShare(func(s mygo.IncomingShare) {
 })
 ```
 
-`Text` 保留原文。`URL` 优先使用单独传入的 HTTP 或 HTTPS 链接。如果没有单独传入链接，且整段文字是一个网址，`URL` 就是该网址。分享链接不会触发 `OnOpenURL`。与文字一起分享的文件仍由 `OnOpenFile` 单独接收。
+每次分享先读 `EXTRA_TEXT`（单段文字或列表），再按顺序读 `ClipData` 的各项。每段不同的非空白文字触发一次回调，`Text` 保留原文和空白。
+
+`URL` 只接收 HTTP 或 HTTPS 链接。只有一段文字时，先从 Intent 的 data 中找有效链接，再从 `ClipData` 中找，取第一个。多段文字各自保留同一项中的链接。如果 `URL` 为空且整段文字是网址，`URL` 就是该网址。其余不同的链接单独触发回调，`Text` 为空。分享链接不会触发 `OnOpenURL`，文件仍由 `OnOpenFile` 单独接收。
 
 ## 最近使用的文稿
 

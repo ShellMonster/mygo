@@ -282,12 +282,16 @@ object HostImpl : HostCalls {
     // A caption can accompany files. Send it once, independently of the
     // copies, even if none of the provider's files can be read.
     private fun openSharedText(intent: Intent) {
-        val item = intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-        val text = (intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: item?.text)?.toString().orEmpty()
-        val link = (intent.data ?: item?.uri)?.takeIf {
-            it.scheme.equals("https", true) || it.scheme.equals("http", true)
-        }?.toString().orEmpty()
-        if (text.isNotBlank() || link.isNotEmpty()) Go.send(Event.openShare(text, link))
+        // EXTRA_TEXT can be a CharSequence or a list for SEND_MULTIPLE.
+        @Suppress("DEPRECATION")
+        val share = SharedText(intent.extras?.get(Intent.EXTRA_TEXT), intent.data?.toString())
+        intent.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                val item = clip.getItemAt(i)
+                share.add(item.text, item.uri?.toString())
+            }
+        }
+        share.send { text, link -> Go.send(Event.openShare(text, link)) }
     }
 
     private fun clipDataUris(intent: Intent): List<Uri> {

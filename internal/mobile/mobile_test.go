@@ -76,23 +76,17 @@ func (h *fakeHost) called(op uint64) bool {
 
 // app is an AppHandler that records what it heard.
 type app struct {
-	b      *Backend
-	ready  chan struct{}
-	mu     sync.Mutex
-	posts  []func()
-	urls   []string
-	files  []string
-	shared [][2]string
+	b     *Backend
+	ready chan struct{}
+	mu    sync.Mutex
+	posts []func()
+	urls  []string
+	files []string
 	// themes counts ThemeChanged.
 	themes atomic.Int32
 }
 
-func (a *app) Ready() {
-	a.b.OnOpenShare(func(text, url string) {
-		a.shared = append(a.shared, [2]string{text, url})
-	})
-	close(a.ready)
-}
+func (a *app) Ready() { close(a.ready) }
 func (a *app) Dispatch() {
 	a.mu.Lock()
 	posts := a.posts
@@ -218,34 +212,6 @@ func encodeEvent(f func(w *wire.Writer)) []byte {
 	var w wire.Writer
 	f(&w)
 	return w.Buf
-}
-
-// Shares sent before startup and while running arrive once each. A file
-// accompanying a caption still opens as a file and a link never opens a URL.
-func TestOpenShare(t *testing.T) {
-	share := func(text, url string) {
-		deliver(encodeEvent(func(w *wire.Writer) {
-			w.Uvarint(wire.EventOpenShare)
-			w.String(text)
-			w.String(url)
-		}), true)
-	}
-	current.Store(nil)
-	share("title", "https://example.com")
-	_, h, a := startBackendApp(t)
-	h.onUI(func() {
-		share("caption", "")
-		deliver(encodeEvent(func(w *wire.Writer) {
-			w.Uvarint(wire.EventOpenURLs)
-			w.Strings([]string{"file:///cache/shared/a%20b.txt"})
-		}), true)
-		share("caption", "")
-	})
-	settle(h)
-	want := [][2]string{{"title", "https://example.com"}, {"caption", ""}, {"caption", ""}}
-	if !slices.Equal(a.shared, want) || len(a.urls) != 0 || !slices.Equal(a.files, []string{"/cache/shared/a b.txt"}) {
-		t.Fatalf("shares %q, URLs %q, files %q", a.shared, a.urls, a.files)
-	}
 }
 
 // A handler of an event the UI thread waits for may make calls of the

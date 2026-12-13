@@ -253,10 +253,16 @@ mygo.App.OnOpenShare(func(s mygo.IncomingShare) {
 })
 ```
 
-`Text` keeps the original text. `URL` holds an HTTP or HTTPS link sent
-separately or, if the entire text is a link, that link. Shared links do
-not trigger `OnOpenURL`. Files shared with a caption still reach
-`OnOpenFile` separately.
+MyGo reads `EXTRA_TEXT` (one value or a list) before the items in `ClipData`.
+Within a share, each distinct nonblank text triggers one callback, in order.
+`Text` keeps the original spacing.
+
+`URL` holds an HTTP or HTTPS link. With one text, MyGo pairs it with the
+first valid link in the intent data or `ClipData`. With several texts, it
+keeps links with their own items. A whole URL in `Text` also fills an
+empty `URL`. Any remaining distinct links arrive with empty `Text`.
+Shared links do not trigger `OnOpenURL`. Files still reach `OnOpenFile`
+separately.
 
 ## Recent documents
 

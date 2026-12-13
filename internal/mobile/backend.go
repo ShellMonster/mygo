@@ -71,7 +71,6 @@ type Backend struct {
 	pips  map[uintptr]platform.PictureInPictureHandler
 	// pluginEvents hears the events of plugins' native code.
 	pluginEvents func(plugin, name string, data []byte)
-	onOpenShare  func(text, url string)
 	// ready is set once the core heard Ready, background while the app is
 	// in the background.
 	ready, background bool

@@ -1781,8 +1781,6 @@ type DeviceBackend interface {
 	// Share shows the system's share sheet; done is called once it is
 	// shown, or with why it could not be.
 	Share(s ShareRequest, done func(error))
-	// OnOpenShare sets who receives text and links shared on Android.
-	OnOpenShare(fn func(text, url string))
 	// SaveFile has the user choose where to keep a copy of the file at path.
 	SaveFile(path, name string, done func(saved string, err error))
 	// Battery tells the state of the battery.

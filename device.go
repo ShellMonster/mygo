@@ -7,6 +7,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/egoist/mygo/internal/mobile/share"
 	"github.com/egoist/mygo/internal/platform"
 )
 
@@ -168,16 +169,14 @@ var openShares struct {
 
 // OnOpenShare receives text and links shared with the app on Android.
 // Set android.receiveSharedText to appear in the Share sheet for text/plain.
-// Register before Run to receive a share that launched the app. Attached
-// files reach [Application.OnOpenFile] separately.
+// Register before Run to receive a share that launched the app, even
+// while a ready callback runs a dialog. Each distinct nonblank text in
+// a share arrives once, followed by any remaining links. Attached files
+// reach [Application.OnOpenFile] separately.
 func (a *Application) OnOpenShare(fn func(IncomingShare)) (off func()) {
 	off = openShares.add(fn, false)
 	openShares.once.Do(func() {
-		a.WhenReady(func() {
-			if d, ok := device(); ok {
-				d.OnOpenShare(openShare)
-			}
-		})
+		share.Listen(openShare)
 	})
 	return off
 }

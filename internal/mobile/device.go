@@ -26,8 +26,6 @@ func (b *Backend) Share(s platform.ShareRequest, done func(error)) {
 	b.call(&wire.Share{Req: req, Text: s.Text, URL: s.URL, Paths: s.Paths, X: s.X, Y: s.Y}, nil)
 }
 
-func (b *Backend) OnOpenShare(fn func(text, url string)) { b.onOpenShare = fn }
-
 func (b *Backend) SaveFile(path, name string, done func(string, error)) {
 	req := b.request(func(r wire.Reader) {
 		var e wire.FilesResultEvent
