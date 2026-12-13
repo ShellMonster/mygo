@@ -24,6 +24,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"reflect"
 	"runtime"
 	"slices"
 	"sync"
@@ -221,21 +222,51 @@ func (s *Sound) Play() *Player {
 
 // OpenStream returns a paused player decoding r as it plays, for music and
 // other long audio: it decodes about a second ahead. Closing the player
-// closes r if r is an io.Closer.
+// closes the decoder and r when they are io.Closers, once for a shared closer.
 func OpenStream(r io.ReadSeeker) (*Player, error) {
 	d, _, err := NewDecoder(r)
 	if err != nil {
 		return nil, err
 	}
+	var dc io.Closer
+	if c, ok := d.(io.Closer); ok {
+		dc = c
+	}
+	var rc io.Closer
 	if c, ok := r.(io.Closer); ok {
-		d = closingDecoder{d, c}
+		rc = c
+	}
+	if dc != nil || rc != nil {
+		d = closingDecoder{Decoder: d, decoder: dc, reader: rc}
 	}
 	return NewPlayer(d), nil
 }
 
 type closingDecoder struct {
 	Decoder
-	io.Closer
+	decoder io.Closer
+	reader  io.Closer
+}
+
+func (d closingDecoder) Close() error {
+	var err error
+	if d.decoder != nil {
+		err = d.decoder.Close()
+	}
+	if d.reader != nil && !sameCloser(d.decoder, d.reader) {
+		if closeErr := d.reader.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	return err
+}
+
+func sameCloser(a, b io.Closer) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
+	return ta == tb && ta.Comparable() && a == b
 }
 
 // NewPlayer returns a paused player decoding d as it plays, about a second

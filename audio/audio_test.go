@@ -785,6 +785,26 @@ type readCloseSeeker struct {
 
 func (r *readCloseSeeker) Close() error { r.closed.Store(true); return nil }
 
+type closeCountingDecoder struct {
+	*genDecoder
+	closes atomic.Int32
+}
+
+func (d *closeCountingDecoder) Close() error {
+	d.closes.Add(1)
+	return nil
+}
+
+type closeCountingReadSeeker struct {
+	*bytes.Reader
+	closes atomic.Int32
+}
+
+func (r *closeCountingReadSeeker) Close() error {
+	r.closes.Add(1)
+	return nil
+}
+
 // The player's volume, pan and speed are gains a game sets, clamped to
 // the ranges they take.
 func TestPlayerSettings(t *testing.T) {
@@ -820,9 +840,20 @@ func TestGlobalVolume(t *testing.T) {
 	}
 }
 
+// Repeated player closes still close a decoder exactly once.
+func TestNewPlayerCloseIsIdempotent(t *testing.T) {
+	setup(t)
+	d := &closeCountingDecoder{genDecoder: &genDecoder{ch: 1, length: 5000}}
+	p := NewPlayer(d)
+	p.Close()
+	p.Close()
+	wait.Until(t, "the decoder closes", func() bool { return d.closes.Load() == 1 })
+}
+
 // OpenStream opens a player of the format the data starts with, and
 // closing it closes a reader that closes.
 func TestOpenStream(t *testing.T) {
+	setup(t)
 	RegisterFormat("faketone", "FAKE", func(r io.ReadSeeker) (Decoder, error) {
 		return fakeDecoder{}, nil
 	})
@@ -842,5 +873,72 @@ func TestOpenStream(t *testing.T) {
 
 	if _, err := OpenStream(bytes.NewReader([]byte("NOTHING"))); err == nil {
 		t.Error("a stream of no known format opened")
+	}
+}
+
+// OpenStream closes both a closable decoder and its reader exactly once.
+func TestOpenStreamClosesDecoderAndReaderExactlyOnce(t *testing.T) {
+	setup(t)
+	d := &closeCountingDecoder{genDecoder: &genDecoder{ch: 1, length: 5000}}
+	RegisterFormat("close-counting", "CLSE", func(io.ReadSeeker) (Decoder, error) {
+		return d, nil
+	})
+	r := &closeCountingReadSeeker{Reader: bytes.NewReader([]byte("CLSEdata"))}
+	p, err := OpenStream(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDecoded(t, p)
+	p.Play()
+	render(1)
+	p.Close()
+	p.Close()
+	wait.Until(t, "the decoder and reader close", func() bool {
+		return d.closes.Load() == 1 && r.closes.Load() == 1
+	})
+}
+
+// OpenStream closes a closable decoder when its reader is not closable.
+func TestOpenStreamClosesDecoderWithoutClosableReader(t *testing.T) {
+	setup(t)
+	d := &closeCountingDecoder{genDecoder: &genDecoder{ch: 1, length: 5000}}
+	RegisterFormat("decoder-close-only", "DCLS", func(io.ReadSeeker) (Decoder, error) {
+		return d, nil
+	})
+	p, err := OpenStream(bytes.NewReader([]byte("DCLSdata")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Close()
+	wait.Until(t, "the decoder closes", func() bool {
+		return d.closes.Load() == 1
+	})
+}
+
+type sliceCloser []byte
+
+func (sliceCloser) Close() error { return nil }
+
+// A decoder and reader that share a closer are closed only once.
+func TestClosingDecoderClosesAliasedCloserOnce(t *testing.T) {
+	closer := &closeCountingReadSeeker{}
+	d := closingDecoder{
+		Decoder: fakeDecoder{},
+		decoder: closer,
+		reader:  closer,
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := closer.closes.Load(); got != 1 {
+		t.Errorf("closer called %d times, want once", got)
+	}
+}
+
+// sameCloser avoids comparing an uncomparable closer.
+func TestSameCloserHandlesUncomparableCloser(t *testing.T) {
+	var uncomparable io.Closer = sliceCloser{}
+	if sameCloser(uncomparable, uncomparable) {
+		t.Error("sameCloser recognized an uncomparable closer")
 	}
 }
