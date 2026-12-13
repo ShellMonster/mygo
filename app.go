@@ -94,6 +94,7 @@ type Application struct {
 	onDidResignActive listeners[func()]
 	onOpenURL         listeners[func(string)]
 	onOpenFile        listeners[func(string)]
+	onOpenShare       listeners[func(IncomingShare)]
 	onWindowCreated   listeners[func(*Window)]
 
 	onNotificationClick listeners[func(string)]
@@ -678,6 +679,14 @@ func (a *Application) OnOpenFile(fn func(path string)) (off func()) {
 	return a.onOpenFile.add(fn, false)
 }
 
+// OnOpenShare is called when Android starts or reactivates the app for an
+// incoming share. Files are app-private staged copies, and Text and URL carry
+// the optional text and link from the share. Register it before Run to receive
+// a share that launched the app.
+func (a *Application) OnOpenShare(fn func(IncomingShare)) (off func()) {
+	return a.onOpenShare.add(fn, false)
+}
+
 // OnNotificationClick is called with the ID of every notification of the
 // app that the user clicks, after its OnClick listeners: also one of an
 // earlier run, which no Notification of this run holds, such as the one
@@ -817,6 +826,12 @@ func (appHandler) OpenFiles(paths []string) {
 	for _, p := range paths {
 		fire1(&App.onOpenFile, p)
 	}
+}
+func (appHandler) OpenShare(share platform.IncomingShare) {
+	if len(share.Paths) == 0 && share.Text == "" && share.URL == "" {
+		return
+	}
+	fire1(&App.onOpenShare, IncomingShare{Files: append([]string(nil), share.Paths...), Text: share.Text, URL: share.URL})
 }
 func (appHandler) MenuItemClicked(id int) { menuItemClicked(id, FocusedWindow()) }
 func (appHandler) ThemeChanged() {

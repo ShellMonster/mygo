@@ -4,6 +4,8 @@ package mygo
 
 import (
 	"testing"
+
+	"github.com/egoist/mygo/internal/platform"
 )
 
 // TestAppSetters checks what the app says of itself: the name and version
@@ -93,6 +95,7 @@ func TestAppLifecycleEvents(t *testing.T) {
 	var activated []bool
 	var became, resigned, warned int
 	var urls, files []string
+	var shares []IncomingShare
 	offActivate := App.OnActivate(func(visible bool) { activated = append(activated, visible) })
 	defer offActivate()
 	offBecame := App.OnDidBecomeActive(func() { became++ })
@@ -105,6 +108,8 @@ func TestAppLifecycleEvents(t *testing.T) {
 	defer offURL()
 	offFile := App.OnOpenFile(func(p string) { files = append(files, p) })
 	defer offFile()
+	offShare := App.OnOpenShare(func(share IncomingShare) { shares = append(shares, share) })
+	defer offShare()
 
 	onMain(func() { appHandler{}.Activated(true) })
 	onMain(func() { appHandler{}.Activated(false) })
@@ -127,6 +132,16 @@ func TestAppLifecycleEvents(t *testing.T) {
 	onMain(func() { appHandler{}.OpenFiles([]string{"/tmp/a.md"}) })
 	if len(files) != 1 || files[0] != "/tmp/a.md" {
 		t.Errorf("OnOpenFile heard %q", files)
+	}
+	onMain(func() { appHandler{}.OpenShare(platform.IncomingShare{}) })
+	if len(shares) != 0 {
+		t.Errorf("empty share was delivered: %+v", shares)
+	}
+	onMain(func() {
+		appHandler{}.OpenShare(platform.IncomingShare{Paths: []string{"/tmp/a.txt"}, Text: "hello", URL: "https://example.com"})
+	})
+	if len(shares) != 1 || shares[0].Text != "hello" || shares[0].URL != "https://example.com" || len(shares[0].Files) != 1 {
+		t.Errorf("OnOpenShare heard %+v", shares)
 	}
 	onMain(func() { appHandler{}.MemoryWarning() })
 	if warned != 1 {

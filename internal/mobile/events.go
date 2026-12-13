@@ -92,6 +92,10 @@ func (b *Backend) handle(msg []byte) []byte {
 		if len(files) > 0 {
 			b.h.OpenFiles(files)
 		}
+	case wire.EventOpenShare:
+		var e wire.OpenShareEvent
+		e.Decode(&r)
+		b.h.OpenShare(platform.IncomingShare{Paths: e.Paths, Text: e.Text, URL: e.URL})
 	case wire.EventMemoryWarning:
 		b.h.MemoryWarning()
 		for _, w := range b.windows {

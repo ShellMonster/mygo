@@ -258,6 +258,14 @@ type AppOptions struct {
 	Background bool
 }
 
+// IncomingShare is an incoming share after the native host staged its files
+// into paths the app can read.
+type IncomingShare struct {
+	Paths []string
+	Text  string
+	URL   string
+}
+
 // AppHandler receives application level events from the backend.
 type AppHandler interface {
 	Ready()
@@ -278,6 +286,7 @@ type AppHandler interface {
 	DidResignActive()
 	OpenURLs(urls []string)
 	OpenFiles(paths []string)
+	OpenShare(share IncomingShare)
 	MenuItemClicked(id int)
 	ThemeChanged()
 	DisplaysChanged()

@@ -97,6 +97,24 @@ func TestAndroidManifestOfConfig(t *testing.T) {
 	}
 }
 
+func TestAndroidManifestFileAssociationShareFilters(t *testing.T) {
+	c := &Config{FileAssociations: []FileAssociation{
+		{Ext: []string{"md"}, MimeType: "text/markdown"},
+		{Ext: []string{"markdown"}, MimeType: "text/markdown"},
+		{Name: "No MIME"},
+	}}
+	m := string(androidManifest(c, nil))
+	for _, action := range []string{"VIEW", "SEND", "SEND_MULTIPLE"} {
+		want := `android:name="android.intent.action.` + action + `"`
+		if got := strings.Count(m, want); got != 1 {
+			t.Errorf("%s filters = %d, want 1\n%s", action, got, m)
+		}
+	}
+	if strings.Contains(m, `android:mimeType="application/x-`) {
+		t.Errorf("association without a usable MIME added a filter:\n%s", m)
+	}
+}
+
 func TestAndroidAdaptiveIcon(t *testing.T) {
 	dir := t.TempDir()
 	writeBytes(t, filepath.Join(dir, "fg.png"), solidPNG(t, 432, color.NRGBA{255, 0, 0, 255}))

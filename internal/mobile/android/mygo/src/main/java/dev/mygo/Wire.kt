@@ -2046,6 +2046,15 @@ object Event {
         w.string(action)
         return w.toByteArray()
     }
+    /** an Android share: staged file paths, optional text and URL */
+    @JvmStatic fun openShare(paths: List<String>, text: String, url: String): ByteArray {
+        val w = WireWriter()
+        w.uvarint(63)
+        w.strings(paths)
+        w.string(text)
+        w.string(url)
+        return w.toByteArray()
+    }
 }
 
 class BackgroundReply() {

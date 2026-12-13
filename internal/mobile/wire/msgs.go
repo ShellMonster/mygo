@@ -159,6 +159,7 @@ const (
 	EventTextInputEnded      = 60
 	EventAccessibilityTree   = 61
 	EventAccessibilityAction = 62
+	EventOpenShare           = 63
 )
 
 // AppInfo is the app's bundle and the system's settings, asked once at start.
@@ -2746,6 +2747,19 @@ type AccessibilityActionReply struct {
 
 func (m *AccessibilityActionReply) Encode(w *Writer) {
 	w.Bool(m.Handled)
+}
+
+// OpenShareEvent is an Android share: staged file paths, optional text and URL.
+type OpenShareEvent struct {
+	Paths []string
+	Text  string
+	URL   string
+}
+
+func (m *OpenShareEvent) Decode(r *Reader) {
+	m.Paths = r.Strings()
+	m.Text = r.String()
+	m.URL = r.String()
 }
 
 // EventWaits reports whether the host waits for the reply of event op.

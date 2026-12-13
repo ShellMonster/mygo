@@ -2208,6 +2208,15 @@ public enum Event {
         w.string(action)
         return w.buf
     }
+    /// an Android share: staged file paths, optional text and URL
+    public static func openShare(paths: [String], text: String, url: String) -> [UInt8] {
+        var w = WireWriter()
+        w.uvarint(63)
+        w.strings(paths)
+        w.string(text)
+        w.string(url)
+        return w.buf
+    }
 }
 
 public struct BackgroundReply {

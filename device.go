@@ -129,6 +129,14 @@ type ShareOptions struct {
 	X, Y float64
 }
 
+// IncomingShare is an Android share received by the app. Files are private
+// staged copies the app can read. Text and URL are optional.
+type IncomingShare struct {
+	Files []string
+	Text  string
+	URL   string
+}
+
 // Share shows the system's share sheet: UIActivityViewController on iOS, and
 // the chooser of ACTION_SEND on Android. It returns once the sheet shows;
 // desktops report errors.ErrUnsupported.

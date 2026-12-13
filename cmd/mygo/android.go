@@ -316,6 +316,25 @@ func androidManifest(c *Config, plugins mobilePlugins) []byte {
             </intent-filter>
 `, h)
 	}
+	shareMIMEs := make(map[string]bool)
+	for _, fa := range c.FileAssociations {
+		mimeType := fa.MimeType
+		if mimeType == "" && len(fa.Ext) > 0 {
+			mimeType, _ = c.mimeType(fa)
+		}
+		if mimeType == "" || shareMIMEs[mimeType] {
+			continue
+		}
+		shareMIMEs[mimeType] = true
+		for _, action := range []string{"android.intent.action.VIEW", "android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"} {
+			fmt.Fprintf(&b, `            <intent-filter>
+                <action android:name="%s" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="%s" />
+            </intent-filter>
+`, xmlEscape(action), xmlEscape(mimeType))
+		}
+	}
 	b.WriteString("        </activity>\n")
 	for _, x := range plugins.manifestApplication() {
 		b.WriteString(x + "\n")

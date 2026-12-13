@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -75,10 +76,11 @@ func (h *fakeHost) called(op uint64) bool {
 
 // app is an AppHandler that records what it heard.
 type app struct {
-	b     *Backend
-	ready chan struct{}
-	mu    sync.Mutex
-	posts []func()
+	b      *Backend
+	ready  chan struct{}
+	mu     sync.Mutex
+	posts  []func()
+	shares []platform.IncomingShare
 	// themes counts ThemeChanged.
 	themes atomic.Int32
 }
@@ -93,14 +95,19 @@ func (a *app) Dispatch() {
 		f()
 	}
 }
-func (a *app) QuitRequested() bool                               { return true }
-func (a *app) Terminating()                                      {}
-func (a *app) HotkeyBound(int, string)                           {}
-func (a *app) Activated(bool)                                    {}
-func (a *app) DidBecomeActive()                                  {}
-func (a *app) DidResignActive()                                  {}
-func (a *app) OpenURLs([]string)                                 {}
-func (a *app) OpenFiles([]string)                                {}
+func (a *app) QuitRequested() bool     { return true }
+func (a *app) Terminating()            {}
+func (a *app) HotkeyBound(int, string) {}
+func (a *app) Activated(bool)          {}
+func (a *app) DidBecomeActive()        {}
+func (a *app) DidResignActive()        {}
+func (a *app) OpenURLs([]string)       {}
+func (a *app) OpenFiles([]string)      {}
+func (a *app) OpenShare(share platform.IncomingShare) {
+	a.mu.Lock()
+	a.shares = append(a.shares, share)
+	a.mu.Unlock()
+}
 func (a *app) MenuItemClicked(int)                               {}
 func (a *app) ThemeChanged()                                     { a.themes.Add(1) }
 func (a *app) DisplaysChanged()                                  {}
@@ -169,6 +176,32 @@ func encodeEvent(f func(w *wire.Writer)) []byte {
 	var w wire.Writer
 	f(&w)
 	return w.Buf
+}
+
+func TestOpenShareEventDispatchesTypedPayload(t *testing.T) {
+	_, h, a := startBackendApp(t)
+	h.onUI(func() {
+		deliver(encodeEvent(func(w *wire.Writer) {
+			w.Uvarint(wire.EventOpenShare)
+			w.Strings([]string{"/tmp/a.txt", "/tmp/b.txt"})
+			w.String("hello")
+			w.String("https://example.com")
+		}), true)
+	})
+	wait.Until(t, "the share event", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.shares) == 1
+	})
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.shares) != 1 {
+		t.Fatalf("shares = %d, want 1", len(a.shares))
+	}
+	got := a.shares[0]
+	if !slices.Equal(got.Paths, []string{"/tmp/a.txt", "/tmp/b.txt"}) || got.Text != "hello" || got.URL != "https://example.com" {
+		t.Fatalf("share = %+v", got)
+	}
 }
 
 // A handler of an event the UI thread waits for may make calls of the

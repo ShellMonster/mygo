@@ -15,6 +15,10 @@ import androidx.core.view.WindowCompat
 class MyGoActivity : ComponentActivity() {
     private var lastConfig: Configuration? = null
 
+    companion object {
+        private const val SHARE_HANDLED = "mygo.share.handled"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         DevLibrary.find(this)
         HostImpl.applyNightMode(this)
@@ -83,8 +87,11 @@ class MyGoActivity : ComponentActivity() {
             intent.removeExtra("mygo.notification")
             Go.send(Event.notificationClicked(it))
         }
-        val data = intent.data ?: return
-        if (intent.action == Intent.ACTION_VIEW) Go.send(Event.openURLs(listOf(data.toString())))
+        if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            if (intent.getBooleanExtra(SHARE_HANDLED, false)) return
+            intent.putExtra(SHARE_HANDLED, true)
+        }
+        HostImpl.openIntent(intent)
     }
 
     override fun onResume() {

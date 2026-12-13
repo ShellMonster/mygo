@@ -277,4 +277,5 @@ var events = []msg{
 		args: []field{f("ID", "int")}, reply: []field{f("Nodes", "bytes")}},
 	{name: "AccessibilityAction", doc: `an assistive technology's action on an element: "press", "increment", "decrement", "focus", "scrollForward", …`, wait: true,
 		args: []field{f("ID", "int"), f("Node", "int"), f("Action", "string")}, reply: []field{f("Handled", "bool")}},
+	{name: "OpenShare", doc: "an Android share: staged file paths, optional text and URL", args: []field{f("Paths", "strings"), f("Text", "string"), f("URL", "string")}},
 }
