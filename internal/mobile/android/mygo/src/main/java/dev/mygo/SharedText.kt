@@ -35,11 +35,11 @@ internal class SharedText(extra: Any?, data: String?) {
     }
 
     fun send(emit: (String, String) -> Unit) {
-        // Go also recognizes a link sent as the entire text.
-        for (text in texts.keys) links.remove(text.trim())
         for ((text, paired) in texts) {
             val link = if (texts.size == 1) links.firstOrNull() else paired
-            emit(text, if (link != null && links.remove(link)) link else "")
+            emit(text, link.orEmpty())
+            if (link != null) links.remove(link)
+            links.remove(text.trim())
         }
         for (link in links) emit("", link)
     }

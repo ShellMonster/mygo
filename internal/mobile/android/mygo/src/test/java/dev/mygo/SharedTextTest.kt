@@ -5,6 +5,7 @@ import org.junit.Test
 
 class SharedTextTest {
     private val link = "https://example.org/post"
+    private val other = "https://example.org/other"
 
     @Test fun fileBeforeTextAndLink() {
         val share = SharedText("  ", "content://provider/file")
@@ -38,7 +39,39 @@ class SharedTextTest {
     @Test fun linkRepeatedAsText() {
         val share = SharedText(link, link)
         share.add(link, link)
-        assertEquals(listOf(link to ""), delivered(share))
+        assertEquals(listOf(link to link), delivered(share))
+    }
+
+    @Test fun matchingDataLinkComesBeforeClipLinks() {
+        val share = SharedText(link, link)
+        share.add(null, other)
+        assertEquals(listOf(link to link, "" to other), delivered(share))
+    }
+
+    @Test fun matchingFirstClipLinkComesBeforeLaterLinks() {
+        val share = SharedText(link, null)
+        share.add(null, link)
+        share.add(null, other)
+        assertEquals(listOf(link to link, "" to other), delivered(share))
+    }
+
+    @Test fun laterLinkAlreadyInTextIsNotSentSeparately() {
+        val text = " $link "
+        val first = "https://example.org/one"
+        val second = "https://example.org/two"
+        val share = SharedText(text, other)
+        share.add(null, first)
+        share.add(text, link)
+        share.add(null, other)
+        share.add(null, second)
+        assertEquals(listOf(text to other, "" to first, "" to second), delivered(share))
+    }
+
+    @Test fun linkInAnotherTextStaysWithItsClipItem() {
+        val share = SharedText(listOf(link, "caption"), null)
+        share.add("caption", link)
+        share.add(link, other)
+        assertEquals(listOf(link to other, "caption" to link), delivered(share))
     }
 
     @Test fun fileBeforeLinksWithoutText() {
