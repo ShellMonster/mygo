@@ -326,6 +326,11 @@ type Document struct {
 	steps int
 	// marks is the buffer of the last sourceMap.
 	marks []int
+	// editTail, editSegs and editDefs are scratch buffers reused by edit so
+	// repeated edits do not reallocate tail copies on every keystroke.
+	editTail []Block
+	editSegs []seg
+	editDefs []definition
 	// fmScanned is, while the source opens with a fence that no line
 	// closes (see ExtFrontmatter), the offset of the first line not yet
 	// searched for the closing fence, so that appended text is searched

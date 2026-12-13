@@ -6,8 +6,10 @@
 import UIKit
 import QuartzCore
 
-final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate {
+final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate, UIScribbleInteractionDelegate, UIGestureRecognizerDelegate {
     private var link: CADisplayLink?
+    private var frameWanted = false
+    private var sheetScroll: UIPanGestureRecognizer?
     private var fingers: [ObjectIdentifier: Int] = [:]
     private var nextFinger = 1
 
@@ -53,7 +55,7 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         drawHost.frame = bounds
         isMultipleTouchEnabled = true
         backgroundColor = .systemBackground
-        let l = CADisplayLink(target: self, selector: #selector(tick))
+        let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
         l.preferredFrameRateRange = SurfaceWindow.displayRate
         l.isPaused = true
         l.add(to: .main, forMode: .common)
@@ -68,6 +70,50 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         wheel.maximumNumberOfTouches = 0
         addGestureRecognizer(wheel)
         addInteraction(UIPointerInteraction(delegate: self))
+        // The window takes text (UITextInput), which iPadOS's Scribble writes
+        // into: an Apple Pencil would write there, not press the content.
+        addInteraction(UIScribbleInteraction(delegate: self))
+        // Coordinates vertical scrolls inside a native sheet with UIKit's
+        // sheet pan gesture: fails when the content does not take the drag
+        // so the sheet moves natively, and holds off the sheet when a
+        // ScrollView or vertical draggable inside native UI takes it.
+        let sp = UIPanGestureRecognizer(target: self, action: #selector(sheetScrolled(_:)))
+        sp.cancelsTouchesInView = false
+        sp.delaysTouchesBegan = false
+        sp.delaysTouchesEnded = false
+        sp.delegate = self
+        addGestureRecognizer(sp)
+        sheetScroll = sp
+    }
+
+    @objc private func sheetScrolled(_ g: UIPanGestureRecognizer) {}
+
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === sheetScroll, let pan = g as? UIPanGestureRecognizer else {
+            return super.gestureRecognizerShouldBegin(g)
+        }
+        guard let atLargest = Navigation.shared.sheetAtLargest(for: self) else { return false }
+        let v = pan.velocity(in: self)
+        if abs(v.x) > abs(v.y) { return true }
+        // Dragging up while not at the tallest detent expands the sheet first.
+        if v.y < 0 && !atLargest { return false }
+        let p = pan.location(in: self)
+        return Go.answer(Event.scrollsAt(id: id, x: Double(p.x), y: Double(p.y), dy: Double(v.y))) {
+            ScrollsAtReply(&$0).taken
+        } ?? false
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        guard g === sheetScroll else { return false }
+        if other is UIScreenEdgePanGestureRecognizer { return false }
+        guard let ov = other.view, ov !== self, !ov.isDescendant(of: self) else { return false }
+        return Navigation.shared.sheetAtLargest(for: self) != nil
+    }
+
+    // Scribble writes only while native UI edits text: elsewhere the pen
+    // presses and draws as a pointer.
+    func scribbleInteraction(_ interaction: UIScribbleInteraction, shouldBeginAt location: CGPoint) -> Bool {
+        editing
     }
 
     @objc private func hovered(_ g: UIHoverGestureRecognizer) {
@@ -83,6 +129,12 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
     private var wheelLast = CGPoint.zero
 
     @objc private func wheeled(_ g: UIPanGestureRecognizer) {
+        forwardWheel(g)
+    }
+
+    /// Forwards a wheel or trackpad pan gesture (from this view or an embedded
+    /// ScrollToContainer web view) to native UI as a scroll event.
+    func forwardWheel(_ g: UIPanGestureRecognizer) {
         if g.state == .began { wheelLast = .zero }
         let t = g.translation(in: self)
         let p = g.location(in: self)
@@ -130,10 +182,13 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         super.close()
     }
 
-    func requestFrame() { link?.isPaused = false }
+    func requestFrame() {
+        frameWanted = true
+        link?.isPaused = false
+    }
 
     /// The link's rate while the content asks for a frame each refresh.
-    private static let displayRate = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
+    private static let displayRate = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
 
     /// Has the link tick fps times a second while frames follow each other,
     /// or at the display's rate for 0: a ProMotion display then refreshes as
@@ -143,10 +198,16 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         link?.preferredFrameRateRange = fps > 0 ? CAFrameRateRange(minimum: f, maximum: f, preferred: f) : SurfaceWindow.displayRate
     }
 
-    @objc private func tick() {
-        // One frame per request: Go asks again while it animates.
-        link?.isPaused = true
-        Go.send(Event.frame(id: id))
+    @objc private func tick(_ l: CADisplayLink) {
+        // Keep the link unpaused across consecutive frames so ProMotion stays
+        // locked at 120 Hz while scrolling or animating; pause on the first
+        // idle tick after Go stops asking for frames.
+        if !frameWanted {
+            l.isPaused = true
+            return
+        }
+        frameWanted = false
+        Go.send(Event.frame(id: id, time: l.targetTimestamp))
     }
 
     // The views it holds, as web views: under its layer, whose frames are
@@ -233,25 +294,31 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
 
     // Fingers.
 
+    private func sendOne(_ touch: UITouch, sample: UITouch, _ phase: String) {
+        let key = ObjectIdentifier(touch)
+        var n = fingers[key]
+        if n == nil {
+            n = nextFinger
+            nextFinger += 1
+            fingers[key] = n
+        }
+        let p = sample.location(in: self)
+        let kind: String
+        switch sample.type {
+        case .pencil: kind = "pen"
+        case .indirectPointer: kind = "mouse"
+        default: kind = "touch"
+        }
+        // UITouch's force is up to maximumPossibleForce, the pressure 0 to 1.
+        let pressure = sample.maximumPossibleForce > 0 ? Double(sample.force / sample.maximumPossibleForce) : 0
+        Go.send(Event.touch(id: id, pointer: n!, phase: phase, kind: kind, x: Double(p.x), y: Double(p.y),
+                            pressure: pressure, buttons: 1, time: sample.timestamp))
+        if phase == "up" || phase == "cancel" { fingers[key] = nil }
+    }
+
     private func send(_ touches: Set<UITouch>, _ phase: String) {
         for t in touches {
-            let key = ObjectIdentifier(t)
-            var n = fingers[key]
-            if n == nil {
-                n = nextFinger
-                nextFinger += 1
-                fingers[key] = n
-            }
-            let p = t.location(in: self)
-            let kind: String
-            switch t.type {
-            case .pencil: kind = "pen"
-            case .indirectPointer: kind = "mouse"
-            default: kind = "touch"
-            }
-            Go.send(Event.touch(id: id, pointer: n!, phase: phase, kind: kind, x: Double(p.x), y: Double(p.y),
-                                pressure: Double(t.force), buttons: 1, time: t.timestamp))
-            if phase == "up" || phase == "cancel" { fingers[key] = nil }
+            sendOne(t, sample: t, phase)
         }
     }
 
@@ -267,7 +334,17 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         }
         send(t, "down")
     }
-    override func touchesMoved(_ t: Set<UITouch>, with e: UIEvent?) { send(t, "move") }
+    override func touchesMoved(_ t: Set<UITouch>, with e: UIEvent?) {
+        for touch in t {
+            if let coalesced = e?.coalescedTouches(for: touch), coalesced.count > 1 {
+                for sample in coalesced {
+                    sendOne(touch, sample: sample, "move")
+                }
+            } else {
+                sendOne(touch, sample: touch, "move")
+            }
+        }
+    }
     override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent?) { send(t, "up") }
     override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) { send(t, "cancel") }
 
@@ -359,6 +436,7 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         case "phone": kb = .phonePad
         case "url": kb = .URL
         case "search": kb = .webSearch
+        case "ascii": kb = .asciiCapable
         default: kb = .default
         }
         let ret: UIReturnKeyType
@@ -708,6 +786,7 @@ final class AccessElement: UIAccessibilityElement {
     // platform.AccessRole and its states, as Go numbers them.
     private enum Role: Int {
         case group = 0, text, button, link, checkBox, radio, toggle, slider, progress, textField, image
+        case popUpButton = 16, menuButton = 28
         case tab = 18, toggleButton = 31, menuItem = 40, heading = 43
     }
 
@@ -732,7 +811,7 @@ final class AccessElement: UIAccessibilityElement {
                 e.accessibilityFrameInContainerSpace = e.box
                 var traits: UIAccessibilityTraits = []
                 switch Role(rawValue: role) {
-                case .button, .toggleButton, .menuItem, .tab, .checkBox, .radio, .toggle: traits.insert(.button)
+                case .button, .popUpButton, .menuButton, .toggleButton, .menuItem, .tab, .checkBox, .radio, .toggle: traits.insert(.button)
                 case .link: traits.insert(.link)
                 case .slider: traits.insert(.adjustable)
                 case .image: traits.insert(.image)

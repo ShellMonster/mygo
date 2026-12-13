@@ -85,7 +85,7 @@ func NewAPNGDecoder(data []byte) (VideoDecoder, error) {
 		rest = rest[12+n:]
 		switch kind {
 		case "IHDR":
-			if n != 13 {
+			if n != 13 || ihdr != nil {
 				return nil, errors.New("ui: a PNG of a bad header")
 			}
 			ihdr = chunk
