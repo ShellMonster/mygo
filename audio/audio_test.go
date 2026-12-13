@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo/internal/wait"
@@ -1393,7 +1394,7 @@ func TestGlobalVolume(t *testing.T) {
 }
 
 // registerTestFormat keeps the first match for FAKE local to this test.
-func registerTestFormat(t *testing.T, d Decoder) {
+func registerTestFormat(t *testing.T, open func(io.ReadSeeker) (Decoder, error)) {
 	t.Helper()
 	formatsMu.Lock()
 	saved := formats
@@ -1403,15 +1404,13 @@ func registerTestFormat(t *testing.T, d Decoder) {
 		formats = saved
 		formatsMu.Unlock()
 	})
-	RegisterFormat("faketone", "FAKE", func(io.ReadSeeker) (Decoder, error) {
-		return d, nil
-	})
+	RegisterFormat("faketone", "FAKE", open)
 }
 
 // OpenStream opens a player of the format the data starts with, and
 // closing it closes a reader that closes.
 func TestOpenStream(t *testing.T) {
-	registerTestFormat(t, fakeDecoder{})
+	registerTestFormat(t, func(io.ReadSeeker) (Decoder, error) { return fakeDecoder{}, nil })
 	p, err := OpenStream(bytes.NewReader([]byte("FAKEdata")))
 	if err != nil {
 		t.Fatal(err)
@@ -1448,7 +1447,12 @@ func TestOpenStreamClosesDecoder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &closeCountingDecoder{err: tc.closeErr}
-			registerTestFormat(t, d)
+			registerTestFormat(t, func(r io.ReadSeeker) (Decoder, error) {
+				if _, ok := r.(io.Closer); ok != tc.closeReader {
+					t.Errorf("factory received a closer = %v, want %v", ok, tc.closeReader)
+				}
+				return d, nil
+			})
 			r := &readCloseSeeker{Reader: bytes.NewReader([]byte("FAKEdata"))}
 			var src io.ReadSeeker = r.Reader
 			if tc.closeReader {
@@ -1472,6 +1476,97 @@ func TestOpenStreamClosesDecoder(t *testing.T) {
 				t.Errorf("decoder closed %d times, want 1", got)
 			}
 		})
+	}
+}
+
+// A failed format constructor leaves ownership of the reader with the caller.
+func TestOpenStreamDecoderFails(t *testing.T) {
+	want := errors.New("bad header")
+	registerTestFormat(t, func(io.ReadSeeker) (Decoder, error) { return nil, want })
+	r := &readCloseSeeker{Reader: bytes.NewReader([]byte("FAKEdata"))}
+	if _, err := OpenStream(r); !errors.Is(err, want) {
+		t.Errorf("OpenStream = %v, want %v", err, want)
+	}
+	if got := r.closes.Load(); got != 0 {
+		t.Errorf("reader closed %d times, want 0", got)
+	}
+}
+
+type sharedDecoder struct {
+	fakeDecoder
+	io.ReadSeekCloser
+}
+
+func (d sharedDecoder) Read(buf []float32) (int, error) { return d.fakeDecoder.Read(buf) }
+
+// A decoder that inherits Close from its input used to close the reader twice.
+func TestOpenStreamSharedClose(t *testing.T) {
+	registerTestFormat(t, func(r io.ReadSeeker) (Decoder, error) {
+		if _, ok := r.(io.ReaderAt); !ok {
+			t.Error("the stream lost ReaderAt")
+		}
+		return sharedDecoder{ReadSeekCloser: r.(io.ReadSeekCloser)}, nil
+	})
+	r := &readCloseSeeker{Reader: bytes.NewReader([]byte("FAKEdata"))}
+	synctest.Test(t, func(t *testing.T) {
+		p, err := OpenStream(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go p.Close()
+		p.Close()
+	})
+	if got := r.closes.Load(); got != 1 {
+		t.Errorf("reader closed %d times, want 1", got)
+	}
+}
+
+type reentrantDecoder struct {
+	heldDecoder
+	player *Player
+	done   chan struct{}
+	cancel <-chan struct{}
+}
+
+func (d *reentrantDecoder) Close() error {
+	// Run the callback separately so a failed test can still release Close
+	// and the mixer lock held by Err.
+	go func() {
+		d.player.Err()
+		d.player.Close()
+		d.player = nil
+		close(d.done)
+	}()
+	select {
+	case <-d.done:
+	case <-d.cancel:
+	}
+	return d.heldDecoder.Close()
+}
+
+// Closing a stream must let Read finish and the decoder call back into
+// the player. Holding the stream lock across Close used to deadlock Err.
+func TestOpenStreamCloseCallsPlayer(t *testing.T) {
+	d := &reentrantDecoder{done: make(chan struct{}), cancel: t.Context().Done()}
+	d.ch = 1
+	d.held, d.release = make(chan struct{}), make(chan struct{})
+	registerTestFormat(t, func(io.ReadSeeker) (Decoder, error) { return d, nil })
+	r := &readCloseSeeker{Reader: bytes.NewReader([]byte("FAKEdata"))}
+	p, err := OpenStream(struct{ io.ReadSeekCloser }{r})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.player = p
+	wait.For(t, "the first read", d.held)
+	p.Close()
+	if d.closed.Load() || r.closes.Load() != 0 {
+		t.Error("closed a resource during Read")
+	}
+	close(d.release)
+	wait.For(t, "the decoder calls Err and Close", d.done)
+	wait.Until(t, "the reader closes", func() bool { return r.closes.Load() > 0 })
+	if !d.closed.Load() || r.closes.Load() != 1 {
+		t.Errorf("decoder closed = %v, reader closes = %d", d.closed.Load(), r.closes.Load())
 	}
 }
 
