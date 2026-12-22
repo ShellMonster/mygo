@@ -3,14 +3,17 @@ package ui
 import (
 	"bytes"
 	"compress/lzw"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"image/gif"
 	"io"
+	"runtime"
 	"testing"
 	"time"
+	"weak"
 
-	"github.com/egoist/mygo/internal/media"
+	"github.com/egoist/mygo/internal/videobridge"
 	"github.com/egoist/mygo/internal/wait"
 	"github.com/egoist/mygo/style"
 )
@@ -144,6 +147,18 @@ func TestGIFDecoderFrames(t *testing.T) {
 
 	if _, err := NewGIFDecoder([]byte("GIF89a, not quite")); err == nil {
 		t.Error("data that is no GIF decoded")
+	}
+}
+
+// A logical screen claiming a huge picture holds no canvas: the
+// decoder retains an RGBA of the logical size, so the claim itself
+// is capped before it is allocated.
+func TestGIFHugeScreenRefused(t *testing.T) {
+	data := solidGIF(t, 10, videoRed)
+	binary.LittleEndian.PutUint16(data[6:], 16384)
+	binary.LittleEndian.PutUint16(data[8:], 16384)
+	if _, err := NewGIFDecoder(data); err == nil {
+		t.Fatal("a GIF claiming a 16384x16384 screen decoded")
 	}
 }
 
@@ -505,22 +520,22 @@ func TestVideoAnyWindow(t *testing.T) {
 type fakeEngine struct{ playing bool }
 
 func (f *fakeEngine) SetWake(func()) {}
-func (f *fakeEngine) Frame(time.Time) (media.Picture, bool, bool) {
-	return media.Picture{}, false, false
+func (f *fakeEngine) Frame(time.Time) (VideoPicture, bool, bool) {
+	return VideoPicture{}, false, false
 }
-func (f *fakeEngine) Interval() time.Duration     { return 0 }
-func (f *fakeEngine) State() (media.State, error) { return media.Ready, nil }
-func (f *fakeEngine) Size() (int, int)            { return 0, 0 }
-func (f *fakeEngine) Duration() time.Duration     { return 0 }
-func (f *fakeEngine) Position() time.Duration     { return 0 }
-func (f *fakeEngine) Play()                       { f.playing = true }
-func (f *fakeEngine) Pause()                      { f.playing = false }
-func (f *fakeEngine) Seek(time.Duration)          {}
-func (f *fakeEngine) SetLoop(bool)                {}
-func (f *fakeEngine) SetRate(float64)             {}
-func (f *fakeEngine) SetVolume(float64)           {}
-func (f *fakeEngine) SetMuted(bool)               {}
-func (f *fakeEngine) Close() error                { return nil }
+func (f *fakeEngine) Interval() time.Duration    { return 0 }
+func (f *fakeEngine) State() (VideoState, error) { return VideoReady, nil }
+func (f *fakeEngine) Size() (int, int)           { return 0, 0 }
+func (f *fakeEngine) Duration() time.Duration    { return 0 }
+func (f *fakeEngine) Position() time.Duration    { return 0 }
+func (f *fakeEngine) Play()                      { f.playing = true }
+func (f *fakeEngine) Pause()                     { f.playing = false }
+func (f *fakeEngine) Seek(time.Duration)         {}
+func (f *fakeEngine) SetLoop(bool)               {}
+func (f *fakeEngine) SetRate(float64)            {}
+func (f *fakeEngine) SetVolume(float64)          {}
+func (f *fakeEngine) SetMuted(bool)              {}
+func (f *fakeEngine) Close() error               { return nil }
 
 // A system's video with sound plays on while its window is out of sight;
 // a muted one holds still then, and while the desktop asks for less
@@ -552,6 +567,52 @@ func TestEngineVideoMutedHolds(t *testing.T) {
 	p.SetMuted(false)
 	if !f.playing {
 		t.Error("with sound, for less motion, it does not play")
+	}
+}
+
+// endedEngine is a system's player at its end, whose picture after a seek
+// comes only on the fifth look for it, with no wake, as Media
+// Foundation's of a paused video may.
+type endedEngine struct {
+	fakeEngine
+	state VideoState
+	looks int
+	gave  bool
+}
+
+func (e *endedEngine) State() (VideoState, error) { return e.state, nil }
+func (e *endedEngine) Seek(time.Duration) {
+	e.state, e.looks = VideoReady, 0
+}
+func (e *endedEngine) Frame(time.Time) (VideoPicture, bool, bool) {
+	pic := VideoPicture{&videobridge.Picture{W: 4, H: 4}}
+	if e.state == VideoEnded || e.gave {
+		return pic, false, true
+	}
+	e.looks++
+	e.gave = e.looks == 5
+	return pic, e.gave, true
+}
+
+// TestEngineVideoPlayAgainPaused checks that Play, on a system's video
+// at its end, then Pause at once, shows the picture at its start: the
+// player looks for it as after a Seek, though no wake comes for it.
+func TestEngineVideoPlayAgainPaused(t *testing.T) {
+	e := &endedEngine{state: VideoEnded}
+	p := NewEngineVideoPlayer(e)
+	t.Cleanup(p.Close)
+	tt, _, _ := videoTester(p, NewSignal(true))
+	tt.Frame()
+	if !p.Ended() {
+		t.Fatal("the engine at its end, the video has not ended")
+	}
+	p.Play()
+	p.Pause()
+	for i := 0; i < 30 && !e.gave; i++ {
+		tt.Frame()
+	}
+	if !e.gave {
+		t.Fatalf("played again and paused, the player looked for the picture at the start %d times in 30 frames, and stopped", e.looks)
 	}
 }
 
@@ -625,4 +686,47 @@ func TestVideoOfRecorderInTester(t *testing.T) {
 		t.Error("the decoder is not closed as the player is")
 	}
 	tt.Frame()
+}
+
+type closeTrackEngine struct {
+	endedEngine
+	closed chan struct{}
+	wake   func()
+}
+
+func (e *closeTrackEngine) SetWake(fn func()) { e.wake = fn }
+func (e *closeTrackEngine) Close() error {
+	select {
+	case <-e.closed:
+	default:
+		close(e.closed)
+	}
+	return nil
+}
+
+// TestEngineVideoPlayerClosedOnGC checks that an unclosed system video player
+// mounted in an unclosed Tester is collected once unreachable and closes its
+// underlying VideoEngine.
+func TestEngineVideoPlayerClosedOnGC(t *testing.T) {
+	closed := make(chan struct{})
+	wp := func() weak.Pointer[VideoPlayer] {
+		e := &closeTrackEngine{state: VideoReady, closed: closed}
+		p := NewEngineVideoPlayer(e)
+		tt := NewTester(func() { Video(p) }, 160, 90)
+		tt.Frame()
+		return weak.Make(p)
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		runtime.GC()
+		select {
+		case <-closed:
+			if wp.Value() != nil {
+				runtime.GC()
+			}
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	t.Fatalf("dropped VideoPlayer did not close its engine (player still live: %v)", wp.Value() != nil)
 }

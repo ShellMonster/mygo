@@ -216,6 +216,22 @@ func (t *androidToolchain) buildGo(ctx context.Context, c, dc *Config, tk *task,
 		return err
 	}
 	os.Remove(strings.TrimSuffix(out, ".so") + ".h")
+	natives, err := c.natives("android", a.goarch)
+	if err != nil {
+		return err
+	}
+	for _, n := range natives {
+		if !strings.HasSuffix(n.name, ".so") {
+			continue
+		}
+		data, err := os.ReadFile(n.path)
+		if err != nil {
+			return fmt.Errorf("read android native library %s: %w", n.name, err)
+		}
+		if err := os.WriteFile(filepath.Join(jniLibs, abi, filepath.Base(n.name)), data, 0o755); err != nil {
+			return fmt.Errorf("stage android native library %s: %w", n.name, err)
+		}
+	}
 	return checkSize(out, opts.maxSize)
 }
 
@@ -333,7 +349,7 @@ func androidManifest(c *Config, plugins mobilePlugins) []byte {
 	var b strings.Builder
 	b.WriteString(`<manifest xmlns:android="http://schemas.android.com/apk/res/android">` + "\n")
 	for _, p := range perms {
-		fmt.Fprintf(&b, "    <uses-permission android:name=%q />\n", p)
+		fmt.Fprintf(&b, "    <uses-permission android:name=\"%s\" />\n", xmlEscape(p))
 	}
 	banner, leanback := "", ""
 	if c.Android.TVBanner != "" {
@@ -344,13 +360,20 @@ func androidManifest(c *Config, plugins mobilePlugins) []byte {
 		banner = "\n        android:banner=\"@drawable/mygo_tv_banner\""
 		leanback = "\n                <category android:name=\"android.intent.category.LEANBACK_LAUNCHER\" />"
 	}
-	theme := "Theme.MyGo"
+	theme := c.Android.windowTheme()
 	if c.Android.Splash != "" || c.Android.HideSplashIcon {
 		theme = androidSplashTheme
 	}
 	security := ""
 	if len(c.Android.cleartextHosts(c.DevURL)) > 0 {
 		security = "\n        android:networkSecurityConfig=\"@xml/" + androidNetworkSecurity + "\""
+	}
+	// An app that reads the shared storage by path (All files access from
+	// Android 11) keeps the storage permissions' access to it on Android
+	// 10, which would otherwise give it media alone; later versions ignore
+	// it.
+	if slices.Contains(perms, "android.permission.MANAGE_EXTERNAL_STORAGE") {
+		security += "\n        android:requestLegacyExternalStorage=\"true\""
 	}
 	b.WriteString(`    <application
         android:label="${mygoAppName}"
@@ -380,17 +403,17 @@ func androidManifest(c *Config, plugins mobilePlugins) []byte {
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme=%q />
+                <data android:scheme="%s" />
             </intent-filter>
-`, s)
+`, xmlEscape(s))
 	}
 	for _, l := range c.Android.AppLinks {
 		// One filter a host: Android verifies the hosts of a filter together.
 		// A path keeps the host's other pages in the browser.
 		h, path, ok := strings.Cut(l, "/")
-		data := fmt.Sprintf("android:host=%q", h)
+		data := fmt.Sprintf(`android:host="%s"`, xmlEscape(h))
 		if ok {
-			data += fmt.Sprintf(" android:path=%q", "/"+path)
+			data += fmt.Sprintf(` android:path="%s"`, xmlEscape("/"+path))
 		}
 		fmt.Fprintf(&b, `            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
@@ -399,6 +422,34 @@ func androidManifest(c *Config, plugins mobilePlugins) []byte {
                 <data android:scheme="https" %s />
             </intent-filter>
 `, data)
+	}
+	mimeFilter := func(action, mimeType string) {
+		fmt.Fprintf(&b, `            <intent-filter>
+                <action android:name="%s" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="%s" />
+            </intent-filter>
+`, xmlEscape(action), xmlEscape(mimeType))
+	}
+	shareMIMEs := make(map[string]bool)
+	for _, fa := range c.FileAssociations {
+		mimeType := fa.MimeType
+		if mimeType == "" && len(fa.Ext) > 0 {
+			mimeType, _ = c.mimeType(fa)
+		}
+		if mimeType == "" || shareMIMEs[mimeType] {
+			continue
+		}
+		shareMIMEs[mimeType] = true
+		// File associations are also Android's share target declaration. Keep
+		// each action in its own filter so Android can match the same MIME type
+		// for opening one file and sharing one or many files.
+		for _, action := range []string{"android.intent.action.VIEW", "android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE"} {
+			mimeFilter(action, mimeType)
+		}
+	}
+	if c.Android.ReceiveSharedText && !shareMIMEs["text/plain"] {
+		mimeFilter("android.intent.action.SEND", "text/plain")
 	}
 	b.WriteString("        </activity>\n")
 	if alias != "" {
@@ -519,6 +570,35 @@ func flattenAdaptiveIcon(fg image.Image, background string) (image.Image, error)
 // icon.
 const androidSplashTheme = "Theme.MyGo.Splash"
 
+const androidTransparentNavigationTheme = "Theme.MyGo.TransparentNavigation"
+
+func (o Android) windowTheme() string {
+	if o.DisableNavigationBarContrast {
+		return androidTransparentNavigationTheme
+	}
+	return "Theme.MyGo"
+}
+
+func writeAndroidTheme(res string, options Android) error {
+	if options.DisableNavigationBarContrast {
+		style := func(items string) string {
+			return "<resources>\n    <style name=\"" + androidTransparentNavigationTheme +
+				"\" parent=\"Theme.MyGo\">\n" + items + "    </style>\n</resources>\n"
+		}
+		const item = "        <item name=\"android:enforceNavigationBarContrast\">false</item>\n"
+		if err := writeResFiles(res, map[string]string{
+			filepath.Join("values", "mygo_navigation.xml"):     style(""),
+			filepath.Join("values-v29", "mygo_navigation.xml"): style(item),
+		}); err != nil {
+			return err
+		}
+	}
+	if options.Splash != "" || options.HideSplashIcon {
+		return writeAndroidSplash(res, options)
+	}
+	return nil
+}
+
 // writeAndroidSplash writes the style of the splash screen into res. Android
 // 12 and later take its color from windowSplashScreenBackground and show
 // the app's icon on it unless windowSplashScreenAnimatedIcon hides it, and
@@ -527,7 +607,7 @@ const androidSplashTheme = "Theme.MyGo.Splash"
 func writeAndroidSplash(res string, o Android) error {
 	style := func(items string) string {
 		return `<resources>
-    <style name="` + androidSplashTheme + `" parent="Theme.MyGo">
+    <style name="` + androidSplashTheme + `" parent="` + o.windowTheme() + `">
 ` + items + `    </style>
 </resources>
 `
@@ -652,10 +732,8 @@ func (t *androidToolchain) gradle(ctx context.Context, c, dc *Config, dir, work,
 	if err != nil {
 		return err
 	}
-	if dc.Android.Splash != "" || dc.Android.HideSplashIcon {
-		if err := writeAndroidSplash(res, dc.Android); err != nil {
-			return err
-		}
+	if err := writeAndroidTheme(res, dc.Android); err != nil {
+		return err
 	}
 	if b := dc.Android.TVBanner; b != "" {
 		if err := writeTVBanner(dc.path(b), res); err != nil {
@@ -680,7 +758,7 @@ func (t *androidToolchain) gradle(ctx context.Context, c, dc *Config, dir, work,
 	}
 	assets := filepath.Join(work, "assets")
 	os.RemoveAll(assets)
-	list, err := dc.appResources("android", "arm64")
+	list, err := dc.resourcesWith("android", "arm64", nil, reservedNames(dc, "android")...)
 	if err != nil {
 		return err
 	}
@@ -762,6 +840,13 @@ func (t *androidToolchain) gradle(ctx context.Context, c, dc *Config, dir, work,
 	return nil
 }
 
+// androidSkipABIWarning formats the warning printed when an automatic
+// multi-ABI build skips an ABI that a plugin's native library lacks.
+func androidSkipABIWarning(abi string, miss *missingNativeError) string {
+	plugin := filepath.Base(miss.pkgDir)
+	return fmt.Sprintf("skipping %s: plugin %q (%s) has no build for %s; set android.abis to 64-bit ABIs (e.g. [\"arm64\", \"amd64\"]) to silence this warning", abi, plugin, miss.library, miss.target)
+}
+
 // abisIn returns the ABIs that Go was built for in jniLibs, which the
 // native modules' C builds for too.
 func abisIn(jniLibs string) []string {
@@ -800,10 +885,33 @@ func buildAndroid(c *Config, opts buildOptions, arch string) ([]string, error) {
 		if _, err := c.phoneModules("android", opts.debug); err != nil {
 			return err
 		}
+		autoABIs := arch == "" && len(c.Android.ABIs) == 0
+		built := 0
+		var lastSkipErr error
 		for _, abi := range abis {
+			if autoABIs {
+				var goarch string
+				for _, x := range androidABIs {
+					if x.abi == abi {
+						goarch = x.goarch
+					}
+				}
+				if _, err := c.natives("android", goarch); err != nil {
+					if miss, ok := errors.AsType[*missingNativeError](err); ok {
+						warnf("%s", androidSkipABIWarning(abi, miss))
+						lastSkipErr = err
+						continue
+					}
+					return err
+				}
+			}
 			if err := t.buildGo(context.Background(), c, c, tk, opts, abi, jniLibs); err != nil {
 				return err
 			}
+			built++
+		}
+		if built == 0 && lastSkipErr != nil {
+			return lastSkipErr
 		}
 		tk.set("building the APK and the bundle (Gradle)")
 		return t.gradle(context.Background(), c, c, dir, work, jniLibs, opts.debug, ":app:assembleRelease", ":app:bundleRelease")

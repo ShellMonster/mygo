@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/egoist/mygo/internal/mobile/share"
 	"github.com/egoist/mygo/internal/mobile/wire"
 	"github.com/egoist/mygo/internal/platform"
 )
@@ -19,6 +20,10 @@ import (
 func (b *Backend) handle(msg []byte) []byte {
 	r := wire.Reader{Buf: msg}
 	op := r.Uvarint()
+	if op == wire.EventOpenShare {
+		share.Handle(r.Buf)
+		return nil
+	}
 	var w wire.Writer
 	win := func(id int) *window { return b.windows[id] }
 	switch op {
@@ -249,7 +254,7 @@ func (b *Backend) handle(msg []byte) []byte {
 		e.Decode(&r)
 		b.h.NetworkChanged(platform.NetworkStatus{Online: e.Online, Metered: e.Metered})
 	case wire.EventAsyncResult, wire.EventCaptured, wire.EventMessageBoxResult, wire.EventFilesResult, wire.EventNotifyDone,
-		wire.EventShareResult, wire.EventMenuPicked, wire.EventPluginResult:
+		wire.EventShareResult, wire.EventMenuPicked, wire.EventPluginResult, wire.EventSiteDataDone:
 		// Answers to a request: its number first, then the rest.
 		rest := r
 		req := r.Int()

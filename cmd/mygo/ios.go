@@ -13,6 +13,7 @@ import (
 	"image/draw"
 	"image/png"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,7 +172,7 @@ func (t *iosToolchain) buildApp(ctx context.Context, c, dc *Config, tk *task, op
 		noteSwiftCompiled(host, t.target, hostObject)
 	}
 	tk.set("linking")
-	link := []string{"--sdk", t.sdkName, "swiftc", "-target", t.target, "-sdk", t.sdk, hostObject, lib, "-o", filepath.Join(bundle, exe), "-Xlinker", "-dead_strip", "-lresolv"}
+	link := []string{"--sdk", t.sdkName, "swiftc", "-target", t.target, "-sdk", t.sdk, hostObject, lib, "-o", filepath.Join(bundle, exe), "-Xlinker", "-rpath", "-Xlinker", "@executable_path/Frameworks", "-Xlinker", "-dead_strip", "-lresolv"}
 	link = append(link, frameworks...)
 	if t.simulator {
 		flags, err := plugins.simulatorEntitlements(work, dc.Identifier)
@@ -189,7 +190,25 @@ func (t *iosToolchain) buildApp(ctx context.Context, c, dc *Config, tk *task, op
 	}
 
 	tk.set("bundling")
-	res, err := dc.appResources("ios", t.goarch)
+	targetPrefix := "ios"
+	if t.simulator {
+		targetPrefix = "ios-simulator"
+	}
+	iosNatives, err := dc.nativesForTarget("ios", t.goarch, targetPrefix)
+	if err != nil {
+		return "", err
+	}
+	var otherNatives []source
+	for _, n := range iosNatives {
+		if strings.HasSuffix(n.name, ".dylib") {
+			if err := t.stageIOSDylibFramework(dc, bundle, n.name, n.path); err != nil {
+				return "", err
+			}
+			continue
+		}
+		otherNatives = append(otherNatives, n)
+	}
+	res, err := dc.resourcesWith("ios", t.goarch, otherNatives, reservedNames(dc, "ios")...)
 	if err != nil {
 		return "", err
 	}
@@ -215,9 +234,7 @@ func (t *iosToolchain) buildApp(ctx context.Context, c, dc *Config, tk *task, op
 		if err != nil {
 			return "", err
 		}
-		for k, v := range assets {
-			info[k] = v
-		}
+		maps.Copy(info, assets)
 	}
 	if l := dc.IOS.LaunchScreen; l != nil {
 		info["UILaunchScreen"] = launchScreenInfo(l)
@@ -228,20 +245,59 @@ func (t *iosToolchain) buildApp(ctx context.Context, c, dc *Config, tk *task, op
 		info["NSAppTransportSecurity"] = map[string]any{"NSAllowsLocalNetworking": true}
 		info["NSLocalNetworkUsageDescription"] = "Reaches the development server on this network."
 	}
-	for k, v := range plugins.infoPlist(dc.Identifier) {
-		info[k] = v
-	}
+	maps.Copy(info, plugins.infoPlist(dc.Identifier))
 	addBackgroundModes(info, dc.IOS.BackgroundModes)
 	if dc.IOS.MultipleWindows {
 		info["NSUserActivityTypes"] = []any{"dev.mygo.window"} // Scenes, in the host
 	}
-	for k, v := range dc.IOS.InfoPlist {
-		info[k] = v // the app's own keys win
-	}
+	// the app's own keys win
+	maps.Copy(info, dc.IOS.InfoPlist)
 	if err := os.WriteFile(filepath.Join(bundle, "Info.plist"), plistBytes(info), 0o644); err != nil {
 		return "", err
 	}
 	return bundle, nil
+}
+
+// stageIOSDylibFramework wraps a plugin's dynamic library as an iOS
+// .framework inside bundle/Frameworks/ (App Store validation rejects bare
+// .dylib files in Frameworks/). signFrameworks then signs every .framework
+// with the app.
+func (t *iosToolchain) stageIOSDylibFramework(c *Config, bundle, name, src string) error {
+	stem := strings.TrimSuffix(filepath.Base(name), ".dylib")
+	fwDir := filepath.Join(bundle, "Frameworks", stem+".framework")
+	if err := os.MkdirAll(fwDir, 0o755); err != nil {
+		return err
+	}
+	dst := filepath.Join(fwDir, stem)
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return fmt.Errorf("read iOS native library %s: %w", name, err)
+	}
+	if err := os.WriteFile(dst, data, 0o755); err != nil {
+		return fmt.Errorf("write iOS framework binary %s: %w", stem, err)
+	}
+	if out, err := exec.Command("install_name_tool", "-id", "@rpath/"+stem+".framework/"+stem, dst).CombinedOutput(); err != nil {
+		return fmt.Errorf("install_name_tool %s: %v\n%s", stem, err, bytes.TrimSpace(out))
+	}
+	platform := "iPhoneOS"
+	if t.simulator {
+		platform = "iPhoneSimulator"
+	}
+	fwInfo := map[string]any{
+		"CFBundleIdentifier":            c.Identifier + "." + stem,
+		"CFBundleExecutable":            stem,
+		"CFBundleName":                  stem,
+		"CFBundlePackageType":           "FMWK",
+		"CFBundleShortVersionString":    "1.0",
+		"CFBundleVersion":               "1",
+		"CFBundleInfoDictionaryVersion": "6.0",
+		"CFBundleSupportedPlatforms":    []any{platform},
+		"MinimumOSVersion":              t.minimumVersion,
+	}
+	if err := os.WriteFile(filepath.Join(fwDir, "Info.plist"), plistBytes(fwInfo), 0o644); err != nil {
+		return fmt.Errorf("write iOS framework Info.plist %s: %w", stem, err)
+	}
+	return nil
 }
 
 // infoPlist is the app's Info.plist, with the keys of the build that App
@@ -306,19 +362,96 @@ func (t *iosToolchain) infoPlist(c *Config, exe string) (map[string]any, error) 
 		}
 		m["CFBundleURLTypes"] = []any{map[string]any{"CFBundleURLName": c.Identifier, "CFBundleURLSchemes": schemes}}
 	}
+	if docs, exported, imported := iosDocumentTypes(c, systemTypeForExtension); len(docs) > 0 {
+		m["CFBundleDocumentTypes"] = docs
+		// The Files app hands the app the document where it is, rather than
+		// a copy in its Inbox: the host gets access to it as it opens it.
+		m["LSSupportsOpeningDocumentsInPlace"] = true
+		if len(exported) > 0 {
+			m["UTExportedTypeDeclarations"] = exported
+		}
+		if len(imported) > 0 {
+			m["UTImportedTypeDeclarations"] = imported
+		}
+	}
 	if c.Copyright != "" {
 		m["NSHumanReadableCopyright"] = c.Copyright
 	}
 	return m, nil
 }
 
-func stringsContain(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
+// iosDocumentTypes are the document types of the app's file associations
+// for its Info.plist, with the declarations of the types the system doesn't
+// know. iOS matches documents by type, not extension
+// (CFBundleTypeExtensions is for macOS): an association names the system's
+// type of its extensions where there is one, as net.daringfireball.markdown
+// for md, else a type of the app's (<identifier>.<extension>), exported
+// when the app defines the MIME type and imported otherwise.
+func iosDocumentTypes(c *Config, systemType func(ext string) string) (docs, exported, imported []any) {
+	for _, fa := range c.FileAssociations {
+		if len(fa.Ext) == 0 {
+			continue
 		}
+		role := fa.Role
+		if role == "" {
+			role = "Editor"
+		}
+		name := fa.Name
+		if name == "" {
+			name = strings.ToUpper(fa.Ext[0]) + " file"
+		}
+		var types []any
+		for _, ext := range fa.Ext {
+			if t := systemType(ext); t != "" && !slices.Contains(types, any(t)) {
+				types = append(types, t)
+			}
+		}
+		if len(types) == 0 {
+			id := c.Identifier + "." + utiPart(strings.ToLower(fa.Ext[0]))
+			mime, own := c.mimeType(fa)
+			exts := make([]any, len(fa.Ext))
+			for i, ext := range fa.Ext {
+				exts[i] = ext
+			}
+			decl := map[string]any{
+				"UTTypeIdentifier":  id,
+				"UTTypeDescription": name,
+				"UTTypeConformsTo":  []any{"public.data", "public.content"},
+				"UTTypeTagSpecification": map[string]any{
+					"public.filename-extension": exts,
+					"public.mime-type":          []any{mime},
+				},
+			}
+			if own {
+				exported = append(exported, decl)
+			} else {
+				imported = append(imported, decl)
+			}
+			types = []any{id}
+		}
+		docs = append(docs, map[string]any{
+			"CFBundleTypeName":   name,
+			"CFBundleTypeRole":   role,
+			"LSHandlerRank":      "Default",
+			"LSItemContentTypes": types,
+		})
 	}
-	return false
+	return docs, exported, imported
+}
+
+// utiPart makes s a part of a uniform type identifier, which has only
+// ASCII letters, digits, hyphens and dots.
+func utiPart(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 128 && (r == '-' || r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return r
+		}
+		return '-'
+	}, s)
+}
+
+func stringsContain(list []string, s string) bool {
+	return slices.Contains(list, s)
 }
 
 // buildNumber is CFBundleVersion: the build number set, else the version.
@@ -336,7 +469,7 @@ func xcodeVersion() (string, string) {
 		return "", ""
 	}
 	var ver, build string
-	for _, l := range strings.Split(string(out), "\n") {
+	for l := range strings.SplitSeq(string(out), "\n") {
 		if v, ok := strings.CutPrefix(l, "Xcode "); ok {
 			ver = v
 		}
@@ -600,7 +733,7 @@ func privacyManifest(c *Config, bin string) ([]byte, error) {
 		return nil, err
 	}
 	imported := map[string]bool{}
-	for _, l := range strings.Split(string(out), "\n") {
+	for l := range strings.SplitSeq(string(out), "\n") {
 		s := strings.TrimPrefix(strings.TrimSpace(l), "_")
 		if i := strings.IndexByte(s, '$'); i > 0 && !strings.HasPrefix(s, "OBJC_") {
 			s = s[:i] // stat$INODE64
@@ -854,7 +987,7 @@ func identities() map[string]string {
 	out, _ := exec.Command("security", "find-identity", "-v", "-p", "codesigning").Output()
 	m := map[string]string{}
 	re := regexp.MustCompile(`\d+\) ([0-9A-F]{40}) "(.+)"`)
-	for _, l := range strings.Split(string(out), "\n") {
+	for l := range strings.SplitSeq(string(out), "\n") {
 		if s := re.FindStringSubmatch(l); s != nil {
 			m[s[1]] = s[2]
 		}
@@ -1018,9 +1151,7 @@ func (p *profile) appIDPrefix() string {
 // wildcards become the app's identifier and domains.
 func (p *profile) signingEntitlements(c *Config) (map[string]any, error) {
 	ent := make(map[string]any, len(p.entitlements)+1)
-	for k, v := range p.entitlements {
-		ent[k] = v
-	}
+	maps.Copy(ent, p.entitlements)
 	// A wildcard profile's app ID becomes the app's.
 	ent["application-identifier"] = p.appIDPrefix() + "." + c.Identifier
 	// A plugin's need shows now, not as the app first asks for it on a phone.

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"image"
 	"image/color"
@@ -12,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/internal/media"
 	"github.com/egoist/mygo/internal/scene"
+	"github.com/egoist/mygo/internal/videobridge"
 	"github.com/egoist/mygo/internal/wait"
 	"github.com/egoist/mygo/style"
 )
@@ -242,6 +243,57 @@ func TestAPNGDecoderDimensions(t *testing.T) {
 	}
 }
 
+// A second IHDR is not a PNG: it must not shrink the picture under
+// frames already read, whose disposal would slice outside it.
+func TestAPNGDuplicateIHDR(t *testing.T) {
+	data := testAPNG(t, 4, 4, false,
+		apngFrameSpec{w: 4, h: 4, dispose: apngDisposeBackground},
+		apngFrameSpec{x: 0, y: 0, w: 1, h: 1},
+	)
+	var b bytes.Buffer
+	b.Write(data[:8])
+	small := append([]byte(nil), data[16:29]...)
+	binary.BigEndian.PutUint32(small, 1)
+	binary.BigEndian.PutUint32(small[4:], 1)
+	rest, seen := data[8:], 0
+	for len(rest) >= 12 {
+		n := binary.BigEndian.Uint32(rest)
+		if string(rest[4:8]) == "fcTL" {
+			seen++
+			if seen == 2 {
+				writeChunk(&b, "IHDR", small)
+			}
+		}
+		b.Write(rest[:12+n])
+		rest = rest[12+n:]
+	}
+	if _, err := NewAPNGDecoder(b.Bytes()); err == nil {
+		t.Fatal("a PNG of a second header decoded")
+	}
+}
+
+// A header claiming a huge picture holds no canvas: the decoder
+// retains an RGBA of the claimed size from construction, before any
+// frame's pixel data is validated, so the claim itself is capped.
+func TestAPNGHugeIHDRRefused(t *testing.T) {
+	var idat bytes.Buffer
+	zw := zlib.NewWriter(&idat)
+	zw.Write([]byte{0, 0, 0, 0, 255})
+	zw.Close()
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr, 16384)
+	binary.BigEndian.PutUint32(ihdr[4:], 16384)
+	ihdr[8], ihdr[9] = 8, 6
+	var b bytes.Buffer
+	b.Write(pngSignature)
+	writeChunk(&b, "IHDR", ihdr)
+	writeChunk(&b, "IDAT", idat.Bytes())
+	writeChunk(&b, "IEND", nil)
+	if _, err := NewAPNGDecoder(b.Bytes()); err == nil {
+		t.Fatal("a PNG claiming 16384x16384 on 75 bytes decoded")
+	}
+}
+
 // blend is src, premultiplied, over dst.
 func blend(dst, src color.RGBA) color.RGBA {
 	k := 255 - uint32(src.A)
@@ -264,7 +316,8 @@ type pictureEngine struct {
 	started time.Time
 	base    time.Duration
 	shown   int
-	state   media.State
+	state   VideoState
+	err     error
 	loop    bool
 	muted   bool
 	closed  bool
@@ -288,13 +341,13 @@ func (e *pictureEngine) pos(t time.Time) time.Duration {
 	return p
 }
 
-func (e *pictureEngine) Frame(time.Time) (media.Picture, bool, bool) {
+func (e *pictureEngine) Frame(time.Time) (VideoPicture, bool, bool) {
 	t := e.clock()
-	if e.state == media.Loading {
+	if e.state == VideoLoading {
 		if !e.readyOnFrame {
-			return media.Picture{}, false, false
+			return VideoPicture{}, false, false
 		}
-		e.state = media.Ready
+		e.state = VideoReady
 	}
 	if e.playing && e.started.IsZero() {
 		e.started = t
@@ -302,19 +355,18 @@ func (e *pictureEngine) Frame(time.Time) (media.Picture, bool, bool) {
 	i := int(e.pos(t) / (100 * time.Millisecond))
 	if i >= len(e.colors) {
 		i = len(e.colors) - 1
-		e.state = media.Ended
+		e.state = VideoEnded
 	}
 	changed := i != e.shown || e.shown < 0
 	e.shown = i
 	c := e.colors[i]
-	pic := media.Picture{Surface: &scene.Surface{Format: scene.SurfaceBGRA, Planes: [2]scene.Plane{{Pix: bytes.Repeat([]byte{c.B, c.G, c.R, c.A}, 16), Stride: 16}}}, W: 4, H: 4}
-	pic.RGBA = func(dst []byte) []byte { return pic.Surface.RGBA(dst, 4, 4) }
-	return pic, changed, true
+	s := &scene.Surface{Format: scene.SurfaceBGRA, Planes: [2]scene.Plane{{Pix: bytes.Repeat([]byte{c.B, c.G, c.R, c.A}, 16), Stride: 16}}}
+	return VideoPicture{&videobridge.Picture{Surface: s, W: 4, H: 4, RGBA: func(dst []byte) []byte { return s.RGBA(dst, 4, 4) }}}, changed, true
 }
 
-func (e *pictureEngine) Interval() time.Duration     { e.intervals++; return 100 * time.Millisecond }
-func (e *pictureEngine) State() (media.State, error) { return e.state, nil }
-func (e *pictureEngine) Size() (int, int)            { return 4, 4 }
+func (e *pictureEngine) Interval() time.Duration    { e.intervals++; return 100 * time.Millisecond }
+func (e *pictureEngine) State() (VideoState, error) { return e.state, e.err }
+func (e *pictureEngine) Size() (int, int)           { return 4, 4 }
 func (e *pictureEngine) Duration() time.Duration {
 	return time.Duration(len(e.colors)) * 100 * time.Millisecond
 }
@@ -337,15 +389,18 @@ func (e *pictureEngine) Seek(d time.Duration) {
 	e.seeks = append(e.seeks, d)
 	e.base = d
 	e.started = time.Time{}
-	e.state = media.Ready
+	e.state = VideoReady
 }
-func (e *pictureEngine) SetLoop(l bool)         { e.loop = l }
-func (e *pictureEngine) SetRate(float64)        {}
-func (e *pictureEngine) SetVolume(float64)      {}
-func (e *pictureEngine) SetMuted(m bool)        { e.muted = m }
-func (e *pictureEngine) Close() error           { e.closed = true; return nil }
-func (e *pictureEngine) wakeNow()               { e.mu.Lock(); w := e.wake; e.mu.Unlock(); w() }
-func (e *pictureEngine) setState(s media.State) { e.state = s }
+func (e *pictureEngine) SetLoop(l bool)        { e.loop = l }
+func (e *pictureEngine) SetRate(float64)       {}
+func (e *pictureEngine) SetVolume(float64)     {}
+func (e *pictureEngine) SetMuted(m bool)       { e.muted = m }
+func (e *pictureEngine) Close() error          { e.closed = true; return nil }
+func (e *pictureEngine) wakeNow()              { e.mu.Lock(); w := e.wake; e.mu.Unlock(); w() }
+func (e *pictureEngine) setState(s VideoState) { e.state = s }
+
+// fail makes the engine fail with err.
+func (e *pictureEngine) fail(err error) { e.state, e.err = VideoFailed, err }
 
 // engineTester shows a player of e, which follows the Tester's clock.
 func engineTester(e *pictureEngine, muted bool, visible *Signal[bool]) (*VideoPlayer, *Tester, func() color.RGBA) {
@@ -367,11 +422,11 @@ func engineTester(e *pictureEngine, muted bool, visible *Signal[bool]) (*VideoPl
 // goes out of the view and lets one with sound play on, and closes the
 // engine.
 func TestEngineVideo(t *testing.T) {
-	e := &pictureEngine{colors: []color.RGBA{videoRed, videoGreen, videoBlue}, shown: -1, state: media.Loading}
+	e := &pictureEngine{colors: []color.RGBA{videoRed, videoGreen, videoBlue}, shown: -1, state: VideoLoading}
 	if p := NewEngineVideoPlayer(e).SetMuted(true); e.plays != 0 || p.Ready() {
 		t.Fatal("played or ready before a Video showed it")
 	}
-	e = &pictureEngine{colors: e.colors, shown: -1, state: media.Loading}
+	e = &pictureEngine{colors: e.colors, shown: -1, state: VideoLoading}
 	visible := NewSignal(true)
 	p, tt, shows := engineTester(e, true, visible)
 	if e.plays != 1 || p.Ready() {
@@ -383,7 +438,7 @@ func TestEngineVideo(t *testing.T) {
 	if e.intervals != 0 {
 		t.Fatalf("Interval asked %d times while loading", e.intervals)
 	}
-	e.setState(media.Ready)
+	e.setState(VideoReady)
 	if tt.FrameRequested() {
 		t.Fatal("loading: a frame asked for")
 	}
@@ -453,7 +508,7 @@ func TestEngineVideo(t *testing.T) {
 // TestEngineVideoReadyByFrame checks that a video whose engine became
 // ready by the picture the frame took, with no wake, asks for the next.
 func TestEngineVideoReadyByFrame(t *testing.T) {
-	e := &pictureEngine{colors: []color.RGBA{videoRed, videoGreen}, shown: -1, state: media.Loading, readyOnFrame: true}
+	e := &pictureEngine{colors: []color.RGBA{videoRed, videoGreen}, shown: -1, state: VideoLoading, readyOnFrame: true}
 	p, tt, shows := engineTester(e, true, NewSignal(true))
 	t.Cleanup(p.Close)
 	tt.Frame()
@@ -476,7 +531,7 @@ func TestEngineVideoReadyByFrame(t *testing.T) {
 // goes on rather than stand still for good while its sound plays on.
 func TestEngineVideoBuiltOutOfSight(t *testing.T) {
 	for _, muted := range []bool{false, true} {
-		e := &pictureEngine{colors: []color.RGBA{videoRed, videoGreen, videoBlue}, shown: -1, state: media.Loading, readyOnFrame: true}
+		e := &pictureEngine{colors: []color.RGBA{videoRed, videoGreen, videoBlue}, shown: -1, state: VideoLoading, readyOnFrame: true}
 		p, tt, shows := engineTester(e, muted, NewSignal(true))
 		tt.Frame()
 		if got := shows(); got != videoRed || !p.Ready() {

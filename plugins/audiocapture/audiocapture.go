@@ -150,10 +150,7 @@ func (f Format) FramesForDuration(d time.Duration) int {
 	if d <= 0 || f.SampleRate <= 0 {
 		return 0
 	}
-	n := int((int64(d)*int64(f.SampleRate) + int64(time.Second)/2) / int64(time.Second))
-	if n < 1 {
-		n = 1
-	}
+	n := max(int((int64(d)*int64(f.SampleRate)+int64(time.Second)/2)/int64(time.Second)), 1)
 	return n
 }
 
@@ -245,6 +242,7 @@ type Result struct {
 // StreamRequest describes the hardware stream parameters passed to a [Backend].
 type StreamRequest struct {
 	DeviceID      string
+	BuiltInMic    bool
 	SystemAudio   bool
 	ExcludePIDs   []int
 	Format        Format
@@ -282,6 +280,13 @@ type Options struct {
 	// DeviceID selects a specific device from Devices(). When empty, uses the
 	// default microphone (or default system audio when SystemAudio is true).
 	DeviceID string
+	// BuiltInMic records from the device's own microphone on iOS, never a
+	// Bluetooth headset's: it doesn't route the session through Bluetooth
+	// hands-free (HFP), which drops what plays to narrowband call
+	// quality while recording. It overrides DeviceID, and Start fails with
+	// ErrNoDevice when the built-in microphone can't be used. Other
+	// platforms ignore it.
+	BuiltInMic bool
 	// SystemAudio captures desktop/system output audio (loopback) instead of a
 	// microphone. Supported natively on macOS 14.2+ (CoreAudio Process Tap),
 	// Windows (WASAPI loopback), and Linux (PulseAudio/PipeWire monitor).

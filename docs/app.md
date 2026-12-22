@@ -233,8 +233,36 @@ and calling it with none clears that list. The running instance uses its
 current list for forwarded launches. Declare system file associations in
 `mygo.config.ts` for the file manager to offer the app.
 
+On phones, the Files app offers the app for these files. iOS hands
+`App.OnOpenFile` the document where it is, which the app may read and write;
+Android hands it a copy in the app's cache, and also lists the app in the
+Share sheet for the files' MIME types, one file or many.
+
 Apps whose windows each show a file get this and the rest of what
 document-based apps do from [documents](documents.md).
+
+## Shared text on Android
+
+Set `android.receiveSharedText` to `true` in [the configuration](configuration.md)
+to appear in the Share sheet for plain text and links. This works without
+`fileAssociations`. Register before `Run` to receive the share that starts the app.
+
+```go
+mygo.App.OnOpenShare(func(s mygo.IncomingShare) {
+	fmt.Println(s.Text, s.URL)
+})
+```
+
+MyGo reads `EXTRA_TEXT` (one value or a list) before the items in `ClipData`.
+Within a share, each distinct nonblank text triggers one callback, in order.
+`Text` keeps the original spacing.
+
+`URL` holds an HTTP or HTTPS link. With one text, MyGo pairs it with the
+first valid link in the intent data or `ClipData`. With several texts, it
+keeps links with their own items. A whole URL in `Text` also fills an
+empty `URL`. Any remaining distinct links arrive with empty `Text`.
+Shared links do not trigger `OnOpenURL`. Files still reach `OnOpenFile`
+separately.
 
 ## Recent documents
 
@@ -363,8 +391,9 @@ whatever the app is written in.
 ## The Dock and the taskbar
 
 - `App.SetBadgeCount(n)` shows a count on the app's icon: the Dock (macOS),
-  the taskbar buttons of its windows (Windows, past 99 as 99+), or the
-  launcher entry (Linux docks that support it); zero clears it.
+  the taskbar buttons of its windows (Windows, past 99 as 99+), the
+  launcher entry (Linux docks that support it), or the Home Screen icon
+  (iOS, once badges are allowed); zero clears it.
 - `App.Dock` controls the Dock icon on macOS: `SetBadge` shows any text,
   `Bounce` asks for attention, `SetIcon` replaces the icon, `SetMenu` adds
   items to its menu (see [the Dock menu](menus.md#the-dock-menu)), and
@@ -465,7 +494,9 @@ setting.
 local and session storage, IndexedDB, service workers and caches, for
 example when the user signs out. Open pages keep what they hold in memory
 until they reload. It clears the default session; `Session.ClearData`
-clears another, or some kinds of data only.
+clears another, or some kinds of data only. On Android it can clear
+cookies alone (`SiteDataCookies`), and other kinds fail with
+`ErrUnsupported`: Android's web view has no call that clears them.
 
 ### Cookies
 
@@ -533,6 +564,18 @@ WebKitGTK 2.42 or newer, and `Set` libsoup 2.70 or newer; WebKitGTK keeps
 the cookies in `cookies.sqlite` of the app's user data directory
 (`~/.config/<Name>`).
 
+On phones the methods work too, so an app that signs the user in through
+a page reads the session's cookies, `HttpOnly` ones included, as on the
+desktop. On iOS they are the `WKHTTPCookieStore` of the session's
+`WKWebsiteDataStore`, which takes all of `CookieFilter`. On Android they
+are `CookieManager`'s, which the app's web views share: `List` needs a
+`URL`, as Android's web view lists only the cookies a request sends
+(with their attributes where Android System WebView has
+`GET_COOKIE_INFO`, as current versions do, and `ErrUnsupported` on older
+ones), and `Delete` sets an expired cookie of the same name, domain and
+path in its place. Sessions other than the default one are unsupported
+on Android, so their cookies are too (`ErrUnsupported`).
+
 ### Sessions
 
 Every page shows in the default session unless `PageOptions.Session` names
@@ -566,7 +609,7 @@ before its first page opens goes to that page. `mygo.Cookies` and
 `mygo.DefaultSession()` returns too. A window a page opens with
 `window.open` or a `target="_blank"` link is in its opener's session,
 whatever the `Session` of the options the open handler returns. Custom
-protocols (`mygo.Protocol`) serve the pages of every session, and a web
+protocols (package `protocol`) serve the pages of every session, and a web
 view in [native UI](ui/web-view.md) takes a session in its `PageOptions`
 too.
 
@@ -623,6 +666,8 @@ the data the engine keeps for sites, those kinds and the others it has.
 | macOS | `WKWebsiteDataStore dataStoreForIdentifier:` with a UUID made of the name, from macOS 14; before, an in-memory store that lasts until the app quits | `nonPersistentDataStore` |
 | Linux | a web context of its own, with its data in `Sessions/<UUID>` of the user data directory and its caches in that of the cache directory; WebKitGTK 2.16 or newer | a web context with an ephemeral website data manager |
 | Windows | a WebView2 profile, `mygo-<UUID>`, in the app's WebView2 user data; WebView2 Runtime 1.0.1185 or newer | an InPrivate profile, `mygo-private-<n>`, which WebView2 drops with its last web view |
+| iOS | `WKWebsiteDataStore(forIdentifier:)` with a UUID made of the name | `nonPersistent()` |
+| Android | unsupported: `CookieManager` and the web view's storage are the app's, which every page shares | unsupported |
 
 On Windows, the cookies of a session come from a web view of its profile,
 as the default session's do: before one of its windows shows a page, the

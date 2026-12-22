@@ -186,6 +186,7 @@ func (r *Recorder) Start() error {
 
 	req := StreamRequest{
 		DeviceID:      r.opts.DeviceID,
+		BuiltInMic:    r.opts.BuiltInMic,
 		SystemAudio:   r.opts.SystemAudio,
 		ExcludePIDs:   append([]int(nil), r.opts.ExcludePIDs...),
 		Format:        r.format,
@@ -609,6 +610,7 @@ func (r *Recorder) run(cr *captureRun, stream Stream) {
 	defer func() {
 		cr.closeStream()
 		r.mu.Lock()
+		r.speaking.Store(false) // before StateIdle lets Start begin another run
 		if r.cur == cr && r.state != StateClosed {
 			r.state = StateIdle
 		}

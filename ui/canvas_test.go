@@ -81,7 +81,7 @@ func TestNestedCanvasAndImage(t *testing.T) {
 		t.Errorf("the Image of the outer canvas: %v", got)
 	}
 	dark := 0
-	for y := 0; y < 20; y++ {
+	for y := range 20 {
 		for x := 10; x < 70; x++ {
 			if c := img.RGBAAt(x, y); c.R < 100 && c.G < 100 && c.B < 100 {
 				dark++
@@ -223,5 +223,70 @@ func TestCanvasKeepsMasks(t *testing.T) {
 		if got := img.RGBAAt(c.x, c.y); got != c.want {
 			t.Errorf("drawn some frames later, pixel %d,%d = %v, want %v", c.x, c.y, got, c.want)
 		}
+	}
+}
+
+// TestCanvasDrawnOnceAsAtlasesMakeRoom checks that a canvas drawn once
+// shows its shapes and text when the frame that draws it fills the glyph
+// atlases every window shares: the engine makes room and paints the frame
+// again (engine.paint), which draws the canvas again though its Draw
+// function draws it only the first time. Its arc and text are new to the
+// atlases, which the first try has no room for.
+func TestCanvasDrawnOnceAsAtlasesMakeRoom(t *testing.T) {
+	canvasArcs++
+	width, size := 12+float32(canvasArcs)/65536, 24+float32(canvasArcs)/64
+	draw := func(cp *Painter) {
+		var path Path
+		cp.StrokePath(path.MoveTo(20, 70).QuadTo(100, -30, 180, 70), width, style.RGB(200, 0, 0))
+		cp.Text(cp.ShapeText("Hello", style.FontSize(size), 0), 10, 90, style.RGB(0, 0, 0))
+	}
+	white := style.Background(style.RGB(255, 255, 255))
+
+	cv := NewCanvas(200, 100)
+	drawn, fill := false, false
+	fillSize := float32(40)
+	var drawer, filler Element
+	tt := NewTester(func() {
+		// Text of new sizes, which fills the atlases in the frame that
+		// draws the canvas, before the canvas draws.
+		filler = Box().Style(style.Width(s(200)), style.Height(s(100))).Draw(func(p *Painter, r Rect) {
+			if !fill {
+				return
+			}
+			for range 3 {
+				fillSize += 23
+				for c := '!'; c <= '~'; c++ {
+					p.Text(p.ShapeText(string(c), style.FontSize(fillSize), 0), r.X, r.Y, style.RGB(0, 0, 0))
+				}
+			}
+		})
+		drawer = Box().Style(style.Width(s(200)), style.Height(s(100)), white).Draw(func(p *Painter, r Rect) {
+			if fill && !drawn {
+				drawn = true
+				cv.Draw(p, draw)
+			}
+			p.Image(cv.Bitmap(), r, FillBox)
+		})
+	}, 200, 200)
+	gen := tt.e.text.MaskAtlas.Generation()
+	fill = true
+	drawer.Repaint()
+	filler.Repaint()
+	tt.Frame()
+	if tt.e.text.MaskAtlas.Generation() == gen {
+		t.Skip("the atlases never made room")
+	}
+	got := bytes.Clone(tt.Image().Pix[4*200*100:])
+
+	// The canvas as it shows when drawn whenever its frame paints.
+	refCanvas := NewCanvas(200, 100)
+	ref := NewTester(func() {
+		Box().Style(style.Width(s(200)), style.Height(s(100)), white).Draw(func(p *Painter, r Rect) {
+			refCanvas.Draw(p, draw)
+			p.Image(refCanvas.Bitmap(), r, FillBox)
+		})
+	}, 200, 100)
+	if !bytes.Equal(got, ref.Image().Pix) {
+		t.Error("drawn as the atlases made room, the canvas shows something else")
 	}
 }

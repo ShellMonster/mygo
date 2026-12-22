@@ -76,7 +76,8 @@ var (
 // byte, and open returns a decoder reading r from its start. A file that
 // starts with an ID3 tag is of the format its bytes after the tag match,
 // and its decoder reads it from the tag. A package for a format calls it
-// in its init function.
+// in its init function. OpenStream wraps a closable r to share Close with
+// the decoder, preserving io.ReaderAt if r implements it.
 func RegisterFormat(name, magic string, open func(r io.ReadSeeker) (Decoder, error)) {
 	formatsMu.Lock()
 	defer formatsMu.Unlock()
@@ -224,22 +225,54 @@ func (s *Sound) Play() *Player {
 }
 
 // OpenStream returns a paused player decoding r as it plays, for music and
-// other long audio: it decodes about a second ahead. Closing the player
-// closes r if r is an io.Closer.
+// other long audio: it decodes about a second ahead. On success the player
+// owns r. Closing the player lets decoding finish, then closes the decoder
+// and r, in that order, if they implement io.Closer. If the decoder closes
+// its input, the player does not close r again.
 func OpenStream(r io.ReadSeeker) (*Player, error) {
+	var reader *streamReader
+	if c, ok := r.(io.ReadSeekCloser); ok {
+		reader = &streamReader{ReadSeekCloser: c}
+		r = reader
+		if at, ok := c.(io.ReaderAt); ok {
+			// MP4 reads packets at offsets without seeking.
+			r = struct {
+				*streamReader
+				io.ReaderAt
+			}{reader, at}
+		}
+	}
 	d, _, err := NewDecoder(r)
 	if err != nil {
 		return nil, err
 	}
-	if c, ok := r.(io.Closer); ok {
-		d = closingDecoder{d, c}
+	if reader != nil {
+		d = closingDecoder{d, reader}
 	}
 	return NewPlayer(d), nil
 }
 
+// The decoder may itself close the reader the player owns.
+type streamReader struct {
+	io.ReadSeekCloser
+	once sync.Once
+}
+
+func (r *streamReader) Close() (err error) {
+	r.once.Do(func() { err = r.ReadSeekCloser.Close() })
+	return err
+}
+
 type closingDecoder struct {
 	Decoder
-	io.Closer
+	reader io.Closer
+}
+
+func (d closingDecoder) Close() error {
+	if c, ok := d.Decoder.(io.Closer); ok {
+		return errors.Join(c.Close(), d.reader.Close())
+	}
+	return d.reader.Close()
 }
 
 // NewPlayer returns a paused player decoding d as it plays, about a second
@@ -317,7 +350,8 @@ func (p *Player) Play() {
 func (p *Player) Pause() {
 	mu.Lock()
 	defer mu.Unlock()
-	p.v.playing = false
+	v := p.v
+	v.playing = false
 }
 
 // Stop pauses the player and moves it to the start.
@@ -329,6 +363,7 @@ func (p *Player) Stop() {
 		return
 	}
 	v.playing = false
+	v.seekRampLeft = 0
 	v.src.seek(0, false)
 	v.reset(0)
 }
@@ -390,8 +425,15 @@ func (p *Player) Seek(t time.Duration) {
 	if v.length >= 0 {
 		f = min(f, v.length)
 	}
+	ramp := v.active
+	tailL, tailR := v.lastL, v.lastR
 	v.src.seek(f, true)
 	v.reset(f)
+	if ramp {
+		v.seekTailL, v.seekTailR = tailL, tailR
+		v.lastL, v.lastR = tailL, tailR
+		v.seekRampLeft = rampFrames
+	}
 }
 
 // Position returns how far the player is from the start, in what is heard:
@@ -541,14 +583,20 @@ func (p *Player) SetLoop(loop bool) *Player {
 // intro, plays once, and playing past end goes on from start. It sets the
 // player looping; SetLoop(false) plays on past end, as far as the end.
 func (p *Player) SetLoopRange(start, end time.Duration) *Player {
+	return p.SetLoopFrames(int64(math.Round(start.Seconds()*p.v.rate)), int64(math.Round(end.Seconds()*p.v.rate)))
+}
+
+// SetLoopFrames is SetLoopRange in frames of the source audio. It plays
+// through end-1 and then resumes at start. An end of 0 means the end of
+// the audio. Use ReadWAVLoop to read a range authored in a WAV file.
+func (p *Player) SetLoopFrames(start, end int64) *Player {
 	mu.Lock()
 	defer mu.Unlock()
 	v := p.v
 	if v.closed {
 		return p
 	}
-	s := max(int64(math.Round(start.Seconds()*v.rate)), 0)
-	e := max(int64(math.Round(end.Seconds()*v.rate)), 0)
+	s, e := max(start, 0), max(end, 0)
 	if v.length >= 0 {
 		s, e = min(s, v.length), min(e, v.length)
 	}
@@ -573,6 +621,7 @@ func (p *Player) Close() {
 	mu.Lock()
 	defer mu.Unlock()
 	p.v.playing = false
+	p.v.seekRampLeft = 0
 	p.v.close()
 }
 

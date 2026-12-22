@@ -59,7 +59,7 @@ func TestCodeDiffIncremental(t *testing.T) {
 		old := NewBuffer(sb.String())
 		nw := NewBuffer(sb.String())
 		var d diffModel
-		d.set(old, nw, false)
+		d.set(old, nw, false, false)
 		d.update()
 		for range 20 {
 			text := nw.String()
@@ -96,7 +96,7 @@ func TestCodeDiffRevertAccept(t *testing.T) {
 	} {
 		old, nw := NewBuffer(c.old), NewBuffer(c.new)
 		var d diffModel
-		d.set(old, nw, false)
+		d.set(old, nw, false, false)
 		d.update()
 		for i := 0; len(d.hunks) > 0 && i < 10; i++ {
 			d.revert(0)
@@ -107,7 +107,7 @@ func TestCodeDiffRevertAccept(t *testing.T) {
 		}
 		old, nw = NewBuffer(c.old), NewBuffer(c.new)
 		d = diffModel{}
-		d.set(old, nw, false)
+		d.set(old, nw, false, false)
 		d.update()
 		for i := 0; len(d.hunks) > 0 && i < 10; i++ {
 			d.accept(0)
@@ -116,6 +116,43 @@ func TestCodeDiffRevertAccept(t *testing.T) {
 		if old.String() != c.new {
 			t.Errorf("accepting %q over %q gave %q", c.new, c.old, old.String())
 		}
+	}
+}
+
+// TestCodeDiffRevertAcceptEmptyTarget checks that reverting or accepting
+// a single hunk into an empty buffer settles in one edit with no trailing
+// newline added.
+func TestCodeDiffRevertAcceptEmptyTarget(t *testing.T) {
+	for _, src := range []string{"a\nb", "a\nb\n", "a\n", "\n", "origo"} {
+		old, nw := NewBuffer(src), NewBuffer("")
+		var d diffModel
+		d.set(old, nw, false, false)
+		d.update()
+		d.revert(0)
+		d.update()
+		if nw.String() != src || len(d.hunks) != 0 {
+			t.Errorf("one revert of %q over empty gave %q with hunks %v", src, nw.String(), d.hunks)
+		}
+
+		old, nw = NewBuffer(""), NewBuffer(src)
+		d = diffModel{}
+		d.set(old, nw, false, false)
+		d.update()
+		d.accept(0)
+		d.update()
+		if old.String() != src || len(d.hunks) != 0 {
+			t.Errorf("one accept of %q over empty gave %q with hunks %v", src, old.String(), d.hunks)
+		}
+	}
+	// A buffer ending with a newline is not empty: keep its preceding lines.
+	old, nw := NewBuffer("a\nb\n"), NewBuffer("a\n")
+	var d diffModel
+	d.set(old, nw, false, false)
+	d.update()
+	d.revert(0)
+	d.update()
+	if nw.String() != "a\nb\n" || len(d.hunks) != 0 {
+		t.Errorf("one revert of %q over %q gave %q with hunks %v", "a\nb\n", "a\n", nw.String(), d.hunks)
 	}
 }
 
@@ -1335,6 +1372,123 @@ func TestDiffScrollbarsKeptAndHidden(t *testing.T) {
 	}
 }
 
+// The diff's shared vertical scroll bar shows while the pointer is anywhere
+// over the diff viewer: on the old side, the divider, a collapsed-region
+// separator, or the find bar, and hides once the pointer leaves.
+func TestDiffScrollbarsOnHover(t *testing.T) {
+	column := func(tt *ui.Tester, w, h int) []uint32 {
+		img := tt.Image()
+		s := img.Bounds().Dx() / w
+		var px []uint32
+		for y := range h * s {
+			for x := (w - scrollbarWidth) * s; x < w*s; x++ {
+				c := img.RGBAAt(x, y)
+				px = append(px, uint32(c.R)<<24|uint32(c.G)<<16|uint32(c.B)<<8|uint32(c.A))
+			}
+		}
+		return px
+	}
+
+	var a []string
+	for i := range 200 {
+		a = append(a, "line "+strconv.Itoa(i))
+	}
+	b := append([]string(nil), a...)
+	b[100] = "changed"
+	away := ui.Point{X: -10, Y: -10}
+
+	// Split layout: hovering or scrolling the old (left) side or the divider
+	// keeps the right side's shared vertical scroll bar visible.
+	t.Run("split", func(t *testing.T) {
+		d := &DiffState{Old: NewBuffer(strings.Join(a, "\n")), New: NewBuffer(strings.Join(b, "\n")), Layout: DiffSplit, ExpandUnchanged: true}
+		tt := ui.NewTester(func() { DiffView(d).Style(fillStyle) }, 800, 400)
+		defer tt.Close()
+
+		tt.MoveTo(away)
+		none := column(tt, 800, 400)
+
+		left := ui.Point{X: 150, Y: 200}
+		tt.MoveTo(left)
+		atLeft := column(tt, 800, 400)
+		if slices.Equal(atLeft, none) {
+			t.Error("vertical thumb did not show with pointer over the old side")
+		}
+
+		tt.Scroll(left, 0, 600)
+		if d.ScrollY() <= 0 {
+			t.Fatal("scrolling on the old side did not move ScrollY")
+		}
+		if slices.Equal(column(tt, 800, 400), atLeft) {
+			t.Error("vertical thumb did not move when scrolling from the old side")
+		}
+
+		tt.MoveTo(ui.Point{X: 400, Y: 200})
+		if slices.Equal(column(tt, 800, 400), none) {
+			t.Error("vertical thumb did not show with pointer over the divider")
+		}
+
+		tt.MoveTo(away)
+		if !slices.Equal(column(tt, 800, 400), none) {
+			t.Error("vertical thumb stayed visible after the pointer left")
+		}
+	})
+
+	// Both layouts: hovering a collapsed-region separator or the find bar
+	// keeps the vertical scroll bar visible.
+	b2 := append([]string(nil), a...)
+	for i := 40; i < len(b2); i += 10 {
+		b2[i] = "changed " + strconv.Itoa(i)
+	}
+	for _, tc := range []struct {
+		name   string
+		layout DiffLayout
+	}{
+		{"split-parts", DiffSplit},
+		{"unified-parts", DiffUnified},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sepEl ui.Element
+			d := &DiffState{Old: NewBuffer(strings.Join(a, "\n")), New: NewBuffer(strings.Join(b2, "\n")), Layout: tc.layout}
+			d.RenderSeparator = func(sep ui.Element, s *DiffSeparator) {
+				if !sepEl.Valid() {
+					sepEl = sep
+				}
+				DefaultSeparator(sep, s)
+			}
+			tt := ui.NewTester(func() { DiffView(d).Style(fillStyle) }, 800, 300)
+			defer tt.Close()
+
+			tt.MoveTo(away)
+			none := column(tt, 800, 300)
+
+			if !sepEl.Valid() {
+				t.Fatal("setup produced no separator")
+			}
+			tt.MoveTo(sepEl.Bounds().Center())
+			if slices.Equal(column(tt, 800, 300), none) {
+				t.Error("vertical thumb did not show with pointer over a separator")
+			}
+
+			d.Find("changed")
+			tt.MoveTo(away)
+			noneWithFind := column(tt, 800, 300)
+			closeBtn, ok := tt.Find("Close")
+			if !ok {
+				t.Fatal("find bar Close button not found")
+			}
+			tt.MoveTo(closeBtn.Center())
+			if slices.Equal(column(tt, 800, 300), noneWithFind) {
+				t.Error("vertical thumb did not show with pointer over the find bar")
+			}
+
+			tt.MoveTo(away)
+			if !slices.Equal(column(tt, 800, 300), noneWithFind) {
+				t.Error("vertical thumb stayed visible after the pointer left")
+			}
+		})
+	}
+}
+
 // Unchanged lines collapsed into a separator are at the separator's top,
 // before the first change, between changes and after the last, on both
 // sides of both layouts; past the last line is the height of the diff.
@@ -1698,6 +1852,48 @@ func TestDiffSplitAligned(t *testing.T) {
 			tt.Frame()
 			if m := old.maxScrollX(); m <= nw.maxScrollX() || old.scrollX != m || nw.scrollX != nw.maxScrollX() {
 				t.Fatalf("over the old side, scrolled sideways to %v of %v, the new side to %v of %v", old.scrollX, m, nw.scrollX, nw.maxScrollX())
+			}
+		}
+	}
+}
+
+// ScrollX and MaxScrollX tell how far a side's lines are scrolled
+// sideways and how far they scroll, as an app around the viewer reads
+// whether a touchpad's sideways swipe is the viewer's to scroll. A
+// unified view shows its lines in the new side's viewer.
+func TestDiffStateScrollX(t *testing.T) {
+	for _, layout := range []DiffLayout{DiffSplit, DiffUnified} {
+		d := splitDiff(true)
+		d.Layout = layout
+		tt := newTester(func() { DiffView(d).Style(fillStyle) }, 901, 400)
+		tt.Frame()
+		nw := &d.eds[1]
+		if got, m := d.ScrollX(DiffNew), d.MaxScrollX(DiffNew); got != 0 || m <= 0 || m != nw.maxScrollX() {
+			t.Fatalf("layout %v at rest: the new side at %v of %v; want 0 of %v", layout, got, m, nw.maxScrollX())
+		}
+		x := float32(nw.r.X + nw.r.W/2)
+		tt.Scroll(x, 200, 40, 0)
+		tt.Frame()
+		if got := d.ScrollX(DiffNew); got != 40 || got != nw.scrollX {
+			t.Fatalf("layout %v: scrolled 40 sideways, ScrollX %v, the side at %v", layout, got, nw.scrollX)
+		}
+		tt.Scroll(x, 200, 1e5, 0)
+		tt.Frame()
+		if got, m := d.ScrollX(DiffNew), d.MaxScrollX(DiffNew); got != m || m <= 40 {
+			t.Fatalf("layout %v: scrolled to the end, ScrollX %v of %v", layout, got, m)
+		}
+		if layout == DiffSplit {
+			old := &d.eds[0]
+			if got, m := d.ScrollX(DiffOld), d.MaxScrollX(DiffOld); got != old.scrollX || m != old.maxScrollX() || m <= 0 {
+				t.Fatalf("the old side: ScrollX %v, MaxScrollX %v; the side at %v of %v", got, m, old.scrollX, old.maxScrollX())
+			}
+			d.Layout = DiffUnified
+			d.Refresh()
+			tt.Frame()
+			tt.Frame()
+			if d.ScrollX(DiffOld) != d.ScrollX(DiffNew) || d.MaxScrollX(DiffOld) != d.MaxScrollX(DiffNew) {
+				t.Fatalf("made unified: the old side at %v of %v, the new at %v of %v; want the one viewer's", d.ScrollX(DiffOld),
+					d.MaxScrollX(DiffOld), d.ScrollX(DiffNew), d.MaxScrollX(DiffNew))
 			}
 		}
 	}

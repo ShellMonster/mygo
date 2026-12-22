@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/internal/platform"
+	"github.com/egoist/mygo/internal/uihook"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,7 +22,9 @@ func clickBox(tt *ui.Tester, a platform.AccessNode) {
 }
 
 // boxFocused reports whether check box a has the keyboard focus.
-func boxFocused(tt *ui.Tester, a platform.AccessNode) bool { return tt.Access().Focus == a.ID }
+func boxFocused(tt *ui.Tester, a platform.AccessNode) bool {
+	return uihook.AccessTree(tt).Focus == a.ID
+}
 
 // lines joins ls with sep, ending the last one too: line k of the
 // result, from 1, is ls[k-1].
@@ -156,7 +159,7 @@ func TestTaskNameFollowsItsText(t *testing.T) {
 // take neither the focus nor clicks.
 func TestTasksWithoutOnTaskAreReadOnly(t *testing.T) {
 	src := "- [ ] milk\n- [x] eggs\n"
-	for _, o := range []*Options{nil, {OnLink: func(string) {}}} {
+	for _, o := range []*Options{nil, {OnLink: func(string) bool { return true }}} {
 		tt := ui.NewTester(func() { View(src, o) }, 400, 200)
 		checked := func(b []platform.AccessNode, k int) bool { return b[k].States&platform.AccessChecked != 0 }
 		boxes := checkBoxes(tt)
@@ -178,5 +181,48 @@ func TestTasksWithoutOnTaskAreReadOnly(t *testing.T) {
 		if b := checkBoxes(tt); checked(b, 0) || !checked(b, 1) {
 			t.Errorf("clicks changed the boxes: %+v", b)
 		}
+	}
+}
+
+// A sync that changes only the last item does not rebuild every
+// check box's label: labels are the plain text of unchanged first
+// paragraphs, so they are kept until their paragraph changes.
+func TestTaskLabelsKeptWhenUnchanged(t *testing.T) {
+	build := func(task bool) (*ui.Tester, func()) {
+		var b strings.Builder
+		for range 200 {
+			if task {
+				b.WriteString("- [ ] item xxxxxxxx")
+			} else {
+				b.WriteString("- item xxxxxxxx")
+			}
+			b.WriteString("\n")
+		}
+		a, c := b.String()+"- [ ] tail a\n", b.String()+"- [ ] tail b\n"
+		if !task {
+			a, c = b.String()+"- tail a\n", b.String()+"- tail b\n"
+		}
+		src := ui.NewSignal(a)
+		tt := ui.NewTester(func() { View(src, &Options{}) }, 800, 600)
+		tt.Frame()
+		on := false
+		return tt, func() {
+			on = !on
+			if on {
+				src.Set(c)
+			} else {
+				src.Set(a)
+			}
+			tt.Frame()
+		}
+	}
+	_, toggleTaskColl := build(true)
+	_, togglePlain := build(false)
+	toggleTaskColl()
+	togglePlain()
+	taskAllocs := testing.AllocsPerRun(20, toggleTaskColl)
+	plainAllocs := testing.AllocsPerRun(20, togglePlain)
+	if taskAllocs > plainAllocs+4 {
+		t.Errorf("syncing a task list allocated %v per run, plain list %v: labels rebuilt per sync", taskAllocs, plainAllocs)
 	}
 }

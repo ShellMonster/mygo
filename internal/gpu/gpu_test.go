@@ -818,6 +818,8 @@ func TestBandsCoverWhatDraws(t *testing.T) {
 			cases = append(cases, gputest.RingCase{Name: fmt.Sprint("shadow case ", i), Scene: gputest.ShadowPanelScene(c)})
 		}
 	}
+	// Short shapes, drawn without bands across their corners.
+	cases = append(cases, gputest.RingCase{Name: "panes", Scene: gputest.PanesScene()})
 	for _, c := range cases {
 		var split, whole Builder
 		whole.NoRingSplit, whole.NoShadowSplit = true, true
@@ -1003,6 +1005,29 @@ func TestBatchClasses(t *testing.T) {
 	}
 }
 
+// TestTransformedImageSeparateBatch checks that a large transformed OpImage
+// stays in its own batch rather than merging with an adjacent transformed
+// OpFill in the same clip, so renderers can run a specialized image shader.
+func TestTransformedImageSeparateBatch(t *testing.T) {
+	img := scene.NewImageRGBA(4, 4, make([]byte, 64))
+	s := &scene.Scene{
+		Width:  400,
+		Height: 400,
+		Ops: []scene.Op{
+			{Kind: scene.OpFill, Rect: scene.Rect{X: 0, Y: 0, W: 200, H: 200}, Color: scene.Color{R: 255, A: 255}, Transform: scene.Scaling(1.05, 1.05)},
+			{Kind: scene.OpImage, Rect: scene.Rect{X: 0, Y: 0, W: 300, H: 300}, Image: img, Src: scene.Rect{W: 4, H: 4}, Transform: scene.Scaling(1, 1.08)},
+		},
+	}
+	b := Builder{Classes: true}
+	b.Build(s, func(*scene.Image) uintptr { return 7 })
+	if len(b.Batches) != 2 {
+		t.Fatalf("got %d batches, want 2: %+v", len(b.Batches), b.Batches)
+	}
+	if b.Batches[0].Image != 0 || b.Batches[1].Image != 7 {
+		t.Errorf("batches images = (%d, %d), want (0, 7)", b.Batches[0].Image, b.Batches[1].Image)
+	}
+}
+
 // TestJoinBatches checks that runs of small batches of other classes join
 // into one batch holding their classes, that batches covering many pixels
 // keep theirs, and that batches drawing with other state stay apart.
@@ -1020,9 +1045,10 @@ func TestJoinBatches(t *testing.T) {
 	s.Ops = append(s.Ops, scene.Op{Kind: scene.OpFill, Rect: scene.Rect{X: 0, Y: 50, W: 300, H: 200}, Color: scene.Color{G: 200, A: 200}},
 		scene.Op{Kind: scene.OpFill, Rect: box(10, 60), Color: red, Border: scene.Uniform(1), BorderColor: red},
 		scene.Op{Kind: scene.OpShadow, Rect: box(40, 60), Color: scene.Color{A: 60}, Blur: 4},
-		// A clip reaching out of the frame: another scissor rectangle.
+		// A clip reaching out of the frame and cutting the fill: another
+		// scissor rectangle.
 		scene.Op{Kind: scene.OpPushClip, Rect: scene.Rect{X: 380, Y: 100, W: 50, H: 50}},
-		scene.Op{Kind: scene.OpFill, Rect: box(385, 110), Color: red},
+		scene.Op{Kind: scene.OpFill, Rect: box(370, 110), Color: red},
 		scene.Op{Kind: scene.OpPopClip},
 		// A transformed fill joins as the general class: every path.
 		scene.Op{Kind: scene.OpFill, Rect: box(200, 60), Color: red},
@@ -1555,5 +1581,29 @@ func TestNestedClipsShareBatches(t *testing.T) {
 				t.Errorf("op %d (%v) drew within the frame's scissor rectangle", i, op.Rect)
 			}
 		}
+	}
+}
+
+// TestShapeGlyphsTakeNoTextCorrection: the instances of a shape's mask
+// (scene.Glyph.Shape) carry none of the gamma and contrast that correct
+// text, which the instances of a glyph beside it carry (#3692).
+func TestShapeGlyphsTakeNoTextCorrection(t *testing.T) {
+	text := scene.TextParams{GammaRatios: scene.GammaRatios(1.8), Contrast: 1, SubpixelContrast: 0.5}
+	g := scene.Glyph{X: 2, Y: 2, W: 8, H: 8, UW: 8, VH: 8, Color: scene.Color{R: 30, G: 100, B: 220, A: 255}, Thin: true}
+	shape := g
+	shape.X, shape.Shape = 20, true
+	s := &scene.Scene{Width: 40, Height: 20, MaskAtlas: scene.NewAtlas(1, 16, 16), Text: text,
+		Glyphs: []scene.Glyph{g, shape}, Ops: []scene.Op{{Kind: scene.OpGlyphs, Start: 0, End: 2}}}
+	var b Builder
+	defer b.Release()
+	b.Build(s, func(*scene.Image) uintptr { return 1 })
+	if len(b.Instances) != 2 {
+		t.Fatalf("%d instances, want 2", len(b.Instances))
+	}
+	if in := b.Instances[0]; in.Radii != text.GammaRatios || in.Inner[0] != text.Contrast || in.Inner[1] != scene.ThinBoost {
+		t.Errorf("the glyph's correction is %v %v", in.Radii, in.Inner)
+	}
+	if in := b.Instances[1]; in.Radii != [4]float32{} || in.Inner != [4]float32{} {
+		t.Errorf("the shape's correction is %v %v, want none", in.Radii, in.Inner)
 	}
 }

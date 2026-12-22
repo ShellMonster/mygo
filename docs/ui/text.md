@@ -49,10 +49,12 @@ the nearest element that sets one gives it, `false` and `0` too:
 - `s.NoWrap`: keeps text on a single line per paragraph, breaking only at
   newlines.
 - `s.FixedLineHeight`: the height of a line in DIPs, whatever the font
-  size, over `LineHeight`: rows of text that line up with a grid. A line
-  is never shorter than its font's ascent and descent, and a run that falls
-  back to a taller font, as Urdu's Nastaliq beside a Latin font, doesn't
-  make it taller: its ink reaches past the line.
+  size, over `LineHeight`: rows of text that line up with a grid, or a
+  display title set tight. As CSS's `line-height` in px, a line takes that
+  height even under its font's ascent and descent, with the font's box
+  centred on it, and a run that falls back to a taller font, as Urdu's
+  Nastaliq beside a Latin font, doesn't make it taller: their ink reaches
+  past the line. Inline elements still make room for themselves.
 - `s.WavyUnderline` and `s.DottedUnderline`: an underline in a wave, as spell
   checkers mark a word, or in dots. `s.DecorationColor`,
   `s.DecorationThickness` and `s.UnderlineOffset` set the color, the
@@ -86,6 +88,21 @@ the nearest element that sets one gives it, `false` and `0` too:
   spaces ending a line hang, and selecting or copying gives the text as
   it is. `NoWrap` wins over it. The text inside the element takes it, as
   a log view sets it once on its list.
+- `s.TextBoxTrim` trims the top of the text's first line, the bottom of
+  its last, or both (`s.TrimStart`, `s.TrimEnd`, `s.TrimBoth`) to the
+  edges of its fonts that `s.TextBoxEdge` gives, as CSS's `text-box-trim`
+  and `text-box-edge`, so that the element's padding is the room around
+  the glyphs, whatever font the system gives the text:
+  `s.TextBoxEdge(s.EdgeCap, s.EdgeAlphabetic)` from the top of its
+  capitals to its baseline, a label centred on its capitals in a badge;
+  `s.EdgeIdeographic` the ideographic em box that Han characters, kana and
+  hangul are set in, of the font they fall back to, as Chinese in a Latin
+  interface font; `s.EdgeText` (the default) the font's ascent and
+  descent; `s.EdgeEx` the top of an x. The lines keep their height, moving
+  up with the first, and the element is shorter by what it trims; ink may
+  reach past it. `s.TextBoxTrim` applies to the element's own text, and
+  text inputs don't trim theirs; `s.TextBoxEdge` is inherited. Apps that
+  trim none link none of it.
 - `s.SelectionColor`: the highlight of selected text in place of the
   theme's `Selection`, as text on a colored bubble needs one that shows
   on it; `s.CaretColor`: the color of a text input's caret.
@@ -127,7 +144,9 @@ selects all of it. Dragging near the edges of the scroll container it is
 in, or past them, scrolls it, faster nearer, the selection following the
 text coming in. Its context menu has Copy and Select All. On Linux the
 selection is also offered as the PRIMARY selection, which a middle click
-pastes in other apps, as GTK's labels do; the clipboard stays as it was:
+pastes in other apps and in MyGo's editable inputs (unless the desktop
+turned middle-click paste off), as GTK's widgets do; the clipboard stays
+as it was:
 
 ```go
 ui.Text(apiKey).Style(s.Font("monospace")).Selectable()
@@ -293,6 +312,52 @@ ui.RichText(func() {
 })
 ```
 
+A run moves, fades and blurs on its own, as an element does, without
+moving the words around it: its `Pose` shows its words where it puts
+them, about the box around them, and takes clicks there, turning them
+in 3D as it turns an element (`RotateX`, `RotateY`, `Z`, `Perspective`,
+or `ui.Transforms`; see [Transforms](transforms.md)), with
+`s.BackfaceHidden` hiding them while their back is turned; its `Opacity`
+fades them and `Invisible` hides them, keeping their place; and
+`Element.Blur` blurs them, where they are or where the pose shows them,
+the words beside them crisp. Each letter a run of its own, a title
+comes in letter by letter:
+
+```go
+ui.RichText(func() {
+	for i, r := range "Welcome" {
+		// in(i) goes from 0 to 1 as letter i comes in.
+		ui.Text(string(r)).
+			Style(s.Dynamic(func() s.Attr {
+				return s.Of(s.Translate(0, 12*(1-in(i))), s.Opacity(in(i)))
+			})).
+			Blur(func() float64 { return 8 * float64(1-in(i)) })
+	}
+}).Style(s.FontSize(40))
+```
+
+Or each letter flips up into place about its horizontal axis, seen in
+perspective, and the letters of a word roll by on a drum, those turned
+past its edge hidden:
+
+```go
+ui.RichText(func() {
+	for i, r := range "Welcome" {
+		ui.Text(string(r)).Style(s.Pose(func() s.Transform {
+			return s.Transform{RotateX: -90 * (1 - in(i)), Perspective: 200}
+		}))
+	}
+})
+ui.RichText(func() {
+	// roll turns the drum, in degrees.
+	for i, r := range "Rolling" {
+		ui.Text(string(r)).Style(s.BackfaceHidden(true), s.Pose(func() s.Transform {
+			return s.Transform{RotateY: roll.Get() + float32(i)*30, Perspective: 120}
+		}))
+	}
+})
+```
+
 `ui.Spans` gives runs as data, `[]ui.Span`, or a function, signal, memo
 or `Async` of them, which it follows: the tokens of a highlighter, the
 words of a search result with the matches marked. Each `ui.Span` has its
@@ -309,6 +374,20 @@ ui.RichText(func() {
 ui.Spans([]ui.Span{
 	{Text: "3 matches in "},
 	{Text: "main.go", Style: s.FontWeight(s.Bold)},
+})
+```
+
+Spans side by side with the same nonzero `Box` are one inline box, as
+the runs of one HTML element are: its `Padding` and rounded corners go
+only at the two ends of the group, not between the spans nor where a
+line breaks inside it (CSS's `box-decoration-break: slice`), so that a
+word made bold in a code span keeps one background:
+
+```go
+code := s.Of(s.Font("monospace"), s.Background(s.Palette.Surface), s.Radius(4), s.PaddingX(4))
+ui.Spans([]ui.Span{
+	{Text: "go test ", Style: code, Box: 1},
+	{Text: "-run", Style: s.Of(code, s.FontWeight(s.Bold)), Box: 1},
 })
 ```
 

@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -136,7 +137,10 @@ func TestCacheHeaders(t *testing.T) {
 		stored bool
 	}{
 		{"no-store second", http.Header{"Cache-Control": {"private", "no-store"}}, 2, false},
+		{"no-store substring ignored", http.Header{"Cache-Control": {"x-no-store", "max-age=86400"}}, 1, true},
 		{"max-age second", http.Header{"Cache-Control": {"public", "max-age=60"}}, 2, true},
+		{"max-age overflow clamps fresh", http.Header{"Cache-Control": {"max-age=31536000000"}, "Expires": {"0"}}, 1, true},
+		{"max-age uint64 overflow clamps fresh", http.Header{"Cache-Control": {"max-age=99999999999999999999999"}, "Expires": {"0"}}, 1, true},
 		{"no-cache second", http.Header{"Cache-Control": {"max-age=86400", "no-cache"}}, 2, true},
 		{"max-age over Expires", http.Header{"Cache-Control": {"max-age=86400"}, "Expires": {"0"}}, 1, true},
 		{"Expires 0", http.Header{"Expires": {"0"}}, 2, true},
@@ -146,9 +150,7 @@ func TestCacheHeaders(t *testing.T) {
 			var hits atomic.Int32
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				hits.Add(1)
-				for k, v := range c.header {
-					w.Header()[k] = v
-				}
+				maps.Copy(w.Header(), c.header)
 				w.Write(data)
 			}))
 			defer s.Close()
@@ -195,9 +197,7 @@ func TestNotModifiedKeepsHeaders(t *testing.T) {
 				if same {
 					header = c.not
 				}
-				for k, v := range header {
-					w.Header()[k] = v
-				}
+				maps.Copy(w.Header(), header)
 				if same {
 					w.WriteHeader(http.StatusNotModified)
 					return
@@ -408,6 +408,30 @@ func TestPrune(t *testing.T) {
 	m.prune(m.dir, 100)
 	if fileThere(old) || !fileThere(young) || fileThere(tmp) {
 		t.Errorf("after pruning: old %v, young %v, tmp %v", fileThere(old), fileThere(young), fileThere(tmp))
+	}
+}
+
+// Active temporary files written by store must not be deleted by a concurrent
+// prune run before rename completes.
+func TestPruneKeepsActiveTempFiles(t *testing.T) {
+	m, _ := testCache(t)
+	stale := filepath.Join(m.dir, "tmp-stale")
+	active := filepath.Join(m.dir, "tmp-42-live")
+	for _, f := range []string{stale, active} {
+		if err := os.WriteFile(f, []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.mu.Lock()
+	m.activeTmp = map[string]struct{}{"tmp-42-": {}}
+	m.mu.Unlock()
+
+	m.prune(m.dir, diskLimit)
+	if fileThere(stale) {
+		t.Error("prune left stale temp file")
+	}
+	if !fileThere(active) {
+		t.Error("prune deleted active temp file")
 	}
 }
 

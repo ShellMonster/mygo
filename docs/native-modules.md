@@ -294,7 +294,10 @@ Swift and runs in a `Task`. Canceling the context cancels the task, so
 cancellable await, such as `Task.sleep`, throws `CancellationError`, which
 Go gets as `ctx.Err()`. A deadline of the context cancels the task when it
 passes. The context is not a parameter of the implementation: cancellation
-is all it carries there. A method without a context is synchronous and
+is all it carries there. Go returns `ctx.Err()` as the context is done,
+without waiting for the task; an object the task returns anyway, as one
+that opened a device before it saw the cancellation, is closed then.
+A method without a context is synchronous and
 runs on the calling goroutine's thread, or on the main thread with
 `//mygo:mainthread`: keep those quick, as the view and handlers call them
 on the main thread.
@@ -745,7 +748,10 @@ defer sub.Close()
 ```
 
 Closing it runs the closer once and releases the callback; the
-implementation calling it afterwards does nothing.
+implementation calling it afterwards does nothing. The subscription of a
+`//mygo:mainthread` method closes on the main thread too, whichever
+goroutine calls `Close`, so its closer may use what the main thread owns:
+in Swift, through `MainActor.assumeIsolated`.
 
 ## Interfaces Go implements
 
@@ -1118,7 +1124,9 @@ must allow, such as App Groups, needs one that does
 ## Build, run and test
 
 Building a module needs its language's tools: for `swift/`, Xcode or its
-Command Line Tools, with Swift 6 (Xcode for iOS); for `kotlin/`, what
+Command Line Tools, with Swift 6 (Xcode for iOS, and for both of a Mac's
+architectures at once, as `mygo native build` and `mygo build -platform
+darwin/universal` build them); for `kotlin/`, what
 Android apps need already, the Android SDK and Gradle's JDK
 ([phones](mobile/README.md#what-you-need)), and CMake from the SDK Manager for
 modules with C; for `rust/`, cargo
@@ -1135,6 +1143,22 @@ frameworks it brings, before it signs and notarizes the app
 each architecture, among the app's resources. cargo and Zig keep their
 files in `.mygo/native` of the Go module, not in the module's directories:
 keep `.mygo/` in your `.gitignore`, as the projects `mygo init` makes do.
+
+The CLI keeps what it builds in the user's cache (`mygo/native-builds`
+under `~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache` on
+Linux, `%LocalAppData%` on Windows), under the hash of what it was built
+from: the module's sources (with `Package.resolved`, `Cargo.lock` or
+`build.zig.zon`), those of the modules it uses and of the packages it uses
+by path, the platform, debug or release, and the version of the compiler
+and SDK. A later run, or another checkout of the same sources such as a git
+worktree, takes the build from there instead of running `swift build`,
+cargo or `zig build`, and says `cached`. Commit the lock files, so that
+checkouts that resolve their dependencies anew build the same. The cache
+keeps the three builds of each module and platform used last, and none
+unused for 30 days; `MYGO_NATIVE_CACHE=off` turns it off, and
+`MYGO_NATIVE_CACHE=<directory>` puts it elsewhere, as a CI cache. While a
+module builds, its step shows what the compiler is doing, as `[87/100]
+Compiling Language`.
 
 `go test` and `go run` run the implementation of the platform they run on
 once `mygo dev`, or `mygo native build -target host`, has built it;
