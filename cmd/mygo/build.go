@@ -617,14 +617,14 @@ func extraLDFlags() string {
 // packageFlags are the -ldflags that link what mygo.json says about the app
 // into it: Linux executables carry no metadata of their own, and the URL
 // schemes tell every platform which launch arguments are deep links.
-func packageFlags(c *Config, platform ...string) string {
+func packageFlags(c *Config, platform string) string {
 	var b strings.Builder
 	for _, v := range [][2]string{
 		{"packageName", c.Name},
 		{"packageVersion", c.Version},
 		{"packageIdentifier", c.Identifier},
 		{"packageURLSchemes", strings.Join(c.URLSchemes, ",")},
-		{"packageFileExtensions", strings.Join(c.fileExtensions(platform...), ",")},
+		{"packageFileExtensions", strings.Join(c.fileExtensions(platform), ",")},
 	} {
 		if v[1] != "" {
 			b.WriteString(" -X " + ldflagsQuote("github.com/egoist/mygo."+v[0]+"="+v[1]))
@@ -633,11 +633,12 @@ func packageFlags(c *Config, platform ...string) string {
 	return b.String()
 }
 
-// fileExtensions lists the extensions of the file associations for platform.
-func (c *Config) fileExtensions(platform ...string) []string {
+// fileExtensions lists the extensions of the file associations for platform
+// (a GOOS), or of all of them when platform is "".
+func (c *Config) fileExtensions(platform string) []string {
 	var exts []string
 	for _, fa := range c.FileAssociations {
-		if len(platform) > 0 && !fa.appliesTo(platform[0]) {
+		if !fa.appliesTo(platform) {
 			continue
 		}
 		for _, ext := range fa.Ext {

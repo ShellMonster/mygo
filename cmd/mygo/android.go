@@ -433,6 +433,9 @@ func androidManifest(c *Config, plugins mobilePlugins) []byte {
 	}
 	shareMIMEs := make(map[string]bool)
 	for _, fa := range c.FileAssociations {
+		if !fa.appliesTo("android") {
+			continue
+		}
 		mimeType := fa.MimeType
 		if mimeType == "" && len(fa.Ext) > 0 {
 			mimeType, _ = c.mimeType(fa)

@@ -389,7 +389,7 @@ func (t *iosToolchain) infoPlist(c *Config, exe string) (map[string]any, error) 
 // when the app defines the MIME type and imported otherwise.
 func iosDocumentTypes(c *Config, systemType func(ext string) string) (docs, exported, imported []any) {
 	for _, fa := range c.FileAssociations {
-		if len(fa.Ext) == 0 {
+		if len(fa.Ext) == 0 || !fa.appliesTo("ios") {
 			continue
 		}
 		role := fa.Role

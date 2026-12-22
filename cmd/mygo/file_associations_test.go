@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -76,6 +77,27 @@ func TestFileAssociationPlatformsConsumers(t *testing.T) {
 	}
 	if entry := linuxDesktopEntry(&Config{Name: "Notes", FileAssociations: []FileAssociation{{Ext: []string{"mac"}, Platforms: []string{"darwin"}}}}, "notes", "notes"); strings.Contains(entry, "MimeType=") || strings.Contains(entry, " %U") {
 		t.Errorf("Linux desktop entry with no matching associations:\n%s", entry)
+	}
+
+	docs, _, _ := iosDocumentTypes(c, func(string) string { return "" })
+	var iosTypes []string
+	for _, d := range docs {
+		iosTypes = append(iosTypes, fmt.Sprint(d))
+	}
+	if got := strings.Join(iosTypes, "\n"); !strings.Contains(got, ".md") || !strings.Contains(got, ".ios") || strings.Contains(got, ".mac") || strings.Contains(got, ".win") {
+		t.Errorf("iOS document types = %s, want md and ios only", got)
+	}
+
+	manifest := string(androidManifest(&Config{
+		Name: "Notes", Slug: "notes", Identifier: "com.example.notes",
+		FileAssociations: []FileAssociation{
+			{Ext: []string{"md"}, MimeType: "text/markdown"},
+			{Ext: []string{"apk2"}, MimeType: "application/x-notes-android", Platforms: []string{"android"}},
+			{Ext: []string{"mac"}, MimeType: "application/x-notes-mac", Platforms: []string{"darwin"}},
+		},
+	}, mobilePlugins{}))
+	if !strings.Contains(manifest, "text/markdown") || !strings.Contains(manifest, "application/x-notes-android") || strings.Contains(manifest, "application/x-notes-mac") {
+		t.Errorf("Android manifest's file filters:\n%s", manifest)
 	}
 
 	if got := c.fileExtensions("darwin"); !strings.EqualFold(strings.Join(got, ","), "md,mac") {
