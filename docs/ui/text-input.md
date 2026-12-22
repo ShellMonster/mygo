@@ -39,6 +39,13 @@ and take:
 - `ReadOnly(v)` keeps the text from being edited while true, hiding the
   caret while still allowing focus, selection, scrolling and copying. It
   takes a `bool`, or a signal, memo or function giving one.
+- `InputMethod(v)` sets whether the system's input methods compose text
+  in the field, on by default. Turned off, keys type the characters of
+  the keyboard's layout and nothing is composed, as a field a security
+  key types a one-time code into wants with Pinyin on; turning it off
+  while composing drops what was composed. It takes a `bool`, or a
+  signal, memo or function giving one. Browsers cannot turn input
+  methods off, and iOS and Android ignore it.
 - `Disabled(v)` grays the field out and prevents clicks and focus.
 - `Style` overrides the field's look (padding, width, height, border,
   focused border color, font).
@@ -133,6 +140,23 @@ ui.Effect(func() { lines.Get(); gutter.Repaint() })
 The area lays out the lines in view and those around them; the heights
 of the others are estimated until they show, as the scroll bar's are.
 
+## Scrolling the text
+
+`area.ScrollTo(x, y)` scrolls the text to `y` DIPs from its start, as
+`TrackLines().Get().ScrollY` reports it, to restore a reading position or
+to follow a preview beside a source pane. Given an animation, as
+`area.ScrollTo(0, y, ui.Smooth)`, it glides there. The next paint clamps
+the offset to the text, laying out only the lines that come into view.
+The caret, the selection and an input method's composition stay where
+they are; typing or moving the caret then brings the caret into view as
+usual. A `NoWrap` area scrolls sideways to `x` too. When the two panes
+wrap differently, map a source line to its offset with `TextLines.Top`:
+
+```go
+lines := area.TrackLines()
+area.ScrollTo(0, lines.Get().Top(line))
+```
+
 ## Long texts: TextBuffer
 
 A `*ui.TextBuffer` holds a text in a persistent tree of chunks: an edit
@@ -169,15 +193,18 @@ Text inputs follow platform editing conventions:
   afterward to extend by words or paragraphs.
 - Keyboard navigation: arrows by grapheme cluster, Option+arrows on macOS
   (Ctrl+arrows elsewhere) by word, Home/End (and Cmd+Left/Right on macOS)
-  to the ends of the line, and Cmd+Up/Down (Ctrl+Home/End elsewhere) to
+  to the ends of the line, Option+Up/Down on macOS (Ctrl+Up/Down
+  elsewhere) by paragraph, and Cmd+Up/Down (Ctrl+Home/End elsewhere) to
   the ends of the text. Add Shift to select. In a `TextArea`, Up, Down,
   Page Up and Page Down move by wrapped lines and pages. On macOS the
   Control keys of Emacs work as in the system's text fields: Control-A
   and -E to the ends of the paragraph, -K deletes to its end, -B, -F,
   -P and -N move, -H and -D delete a character.
 - Clipboard and history: Cmd+A, C, X, V, Z and Shift+Cmd+Z (plus Ctrl+Y on
-  Windows and Linux) select all, copy, cut, paste, undo and redo. A
-  `TextInput` replaces line breaks in pasted text with spaces.
+  Windows and Linux) select all, copy, cut, paste, undo and redo. On
+  Windows and Linux, Ctrl+Insert, Shift+Insert and Shift+Delete copy,
+  paste and cut too; with nothing selected, Shift+Delete deletes as
+  Delete. A `TextInput` replaces line breaks in pasted text with spaces.
 - Input methods (IME): composition is displayed underlined at the caret.
   The system's input methods read the whole text, and where each part of
   it shows, as in the system's own text fields: reconversion, the

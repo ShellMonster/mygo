@@ -96,34 +96,49 @@ A proxy goes in `~/.gradle/gradle.properties`, which the wrapper reads too
 
 ## App extensions
 
-An app extension, as a VPN client's Network Extension (its packet tunnel
-provider), is a bundle of its own in the app's `PlugIns/`, with its own
-provisioning profile and entitlements. Build it apart, with Xcode, and name
-it in `ios.extensions`:
+An app extension is a bundle of its own in the app's `PlugIns/`, with its own
+provisioning profile and entitlements: a WidgetKit widget, an ActivityKit
+Live Activity's widget, or a VPN client's Network Extension (its packet
+tunnel provider). Build it apart, with Xcode, and name it in
+`ios.extensions`:
 
 ```json
 {
   "identifier": "com.example.vpn",
   "ios": {
     "extensions": [
-      { "path": "build/PacketTunnel.appex", "provisioningProfile": "PacketTunnel App Store" }
+      { "path": "build/PacketTunnel.appex", "provisioningProfile": "PacketTunnel App Store" },
+      { "path": "build/ScoreWidget.appex" }
     ]
   }
 }
 ```
 
-The CLI copies each into `PlugIns/` and signs it before the app, with the
-app's certificate: its profile goes in it as `embedded.mobileprovision`, and
-it is signed with that profile's entitlements. `provisioningProfile` is its
-name, UUID or the path of a `.mobileprovision`; without one, the installed
-profile that best fits the extension's identifier and `ios.distribution`.
-The identifier must start with the app's and a dot, as
-`com.example.vpn.tunnel`, or iOS refuses to install it, and its version and
-build number should be the app's, which App Store Connect checks. The
-simulator's build signs extensions ad hoc. `mygo dev` on a device signs them
-with development profiles, and the development app, `com.example.vpn.dev`,
-carries the extension as `com.example.vpn.dev.tunnel`: derive the extension's
-identifier in the app's code from `Bundle.main.bundleIdentifier`.
+iOS bundles are flat: the extension's `Info.plist` is at
+`PlugIns/ScoreWidget.appex/Info.plist`, unlike macOS's `Contents/PlugIns`.
+The CLI copies each into `PlugIns/`, leaving out the signature and profile
+Xcode built it with, and signs it before the app, with the app's certificate:
+its profile goes in it as `embedded.mobileprovision`, and it is signed with
+that profile's entitlements. The app's frameworks are signed first, then
+those inside each extension and the extension itself, and last the app,
+which `codesign --verify --deep --strict` verifies from the inside out.
+
+`provisioningProfile` is its name, UUID or the path of a `.mobileprovision`;
+without one, the installed profile that best fits the extension's identifier
+and `ios.distribution`. Each extension needs a profile of its own identifier
+and kind, with the app's certificate; a build that can pick none stops before
+compiling. The identifier must start with the app's and a dot, as
+`com.example.vpn.tunnel`, or iOS refuses to install it; with
+`ios.identifier`, the app's identifier is that setting. The extension's
+version and build number should be the app's, which App Store Connect checks.
+
+The simulator's build signs extensions ad hoc, with no profile, and
+`ios.distribution: "unsigned"` embeds them without signing them or giving
+them a profile, for a sideloading tool to sign the `.ipa` later. `mygo dev`
+on a device signs them with development profiles, and the development app,
+`com.example.vpn.dev`, carries the extension as
+`com.example.vpn.dev.tunnel`: derive the extension's identifier in the app's
+code from `Bundle.main.bundleIdentifier`.
 
 ## Publishing
 
@@ -189,7 +204,7 @@ Android 16, as iOS does without an exception in `infoPlist`.
 `android.cleartextLocalhost` allows it to `localhost`, `127.0.0.1` and `::1`
 only, for a server of the app's own on the loopback, as a sidecar's; every
 other host stays https only. For what the app's Go code serves, a
-[`Protocol.Handle`](../frontend.md#custom-protocols) is the better route: same origin, no
+[`protocol.Handle`](../frontend.md#custom-protocols) is the better route: same origin, no
 port. `mygo dev -platform android` builds always allow the loopback and the
 dev server's host, and release builds don't unless the app asks.
 
@@ -217,6 +232,45 @@ later, for an app whose first screen shows its own logo.
 
 **Background modes**: `ios.backgroundModes` are the app's
 `UIBackgroundModes`, with those its plugins ask for.
+
+## Background audio and lock-screen controls
+
+Import `github.com/egoist/mygo/plugins/backgroundaudio` to opt an app into
+background playback and system media controls. The plugin adds iOS's audio
+background mode and media frameworks. On Android it adds a media playback
+foreground service and its required permissions.
+
+With an `*audio.Player`, connect the player once and publish the current track
+when playback starts:
+
+```go
+release := mygo.NowPlaying.Control(player)
+off := backgroundaudio.OnEvent(func(e backgroundaudio.Event) {
+    switch e.Kind {
+    case backgroundaudio.Interrupted, backgroundaudio.FocusLost,
+        backgroundaudio.FocusLostTransient, backgroundaudio.OutputRemoved:
+        player.Pause()
+        mygo.NowPlaying.Sync()
+    }
+})
+player.Play()
+mygo.NowPlaying.Set(mygo.NowPlayingInfo{
+    Title: "Spring", Artist: "Vivaldi", Artwork: coverPNG,
+})
+```
+
+`Control` handles play, pause, stop and seek. Register `OnCommand` and include
+`MediaNext` or `MediaPrevious` in `NowPlayingInfo.Commands` for a queue. Call
+`Sync` after playback changes made by the app. `OnEvent` reports interruptions,
+audio focus changes and output changes. The app decides whether an interrupted
+player should resume. Call `NowPlaying.Clear`, `off` and `release` when the
+player is done.
+
+The `examples/background-audio` app demonstrates the complete flow. Run
+`mygo dev -platform android examples/background-audio` on a connected phone,
+tap **Play tone**, then switch apps or lock the screen. The notification and
+lock-screen controls should follow the player. The same example runs on an iOS
+device with `mygo dev -platform ios examples/background-audio`.
 
 ## Executables
 

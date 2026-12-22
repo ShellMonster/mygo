@@ -50,6 +50,7 @@ func (e *paintEngine) font(style Style) *Font {
 	m, ok := mobile.TextMetrics(key.family, float64(key.size), key.weight, key.italic)
 	if ok && m.Ascent > 0 {
 		f.Ascent, f.Descent = float32(m.Ascent), float32(m.Descent)
+		f.CapHeight, f.XHeight = float32(m.CapHeight), float32(m.XHeight)
 		f.underlineTop, f.underlineThick = -float32(m.UnderlinePosition), max(float32(m.UnderlineThickness), 0.5)
 		f.strikeTop, f.strikeThick = float32(m.StrikePosition), f.underlineThick
 	} else {
@@ -101,10 +102,7 @@ func (e *paintEngine) pens(f *Font, text []rune, bounds []int, noKern bool) []fl
 	runeAdv := make([]float32, len(text))
 	u := 0
 	for i, r := range text {
-		n := utf16.RuneLen(r)
-		if n < 1 {
-			n = 1
-		}
+		n := max(utf16.RuneLen(r), 1)
 		for k := 0; k < n && u < len(adv); k++ {
 			runeAdv[i] += float32(adv[u])
 			u++

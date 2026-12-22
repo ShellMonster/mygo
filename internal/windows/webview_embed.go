@@ -247,6 +247,9 @@ func (s *surface) NewWebView(o *platform.WindowOptions, h platform.WindowHandler
 	}
 	// Only apps with web views in native UI link the script of their keys.
 	forwardKeys = (*window).forwardUnhandledKeys
+	if o.ScrollToContainer {
+		placeBand = (*window).placeBand
+	}
 	v.clipVis, v.webVis = s.layer.visual(), s.layer.visual()
 	comCall(v.clipVis, dcompVisualAddVisual, v.webVis, 1, 0)
 	s.w.webViews = append(s.w.webViews, v)
@@ -438,13 +441,20 @@ func (w *window) placeEmbedded() {
 		at = [2]float32{float32(f.X * k), float32(f.Y * k)}
 		scale = [2]float32{float32(f.W*k) / width, float32(f.H*k) / height}
 	}
-	w.pageAt, w.pageScale = at, scale
-	// The page draws from its visual's origin.
-	place(w.webVis, at[0]-cx, at[1]-cy, scale[0], scale[1])
 	var radii [4]float32
 	for i, r := range w.placement.Radii {
 		radii[i] = float32(r * k)
 	}
+	if placeBand != nil && !w.foreign && scale[1] > 0 {
+		// The band is in the page's pixels, which a transform scales.
+		var shift float32
+		shift, height = placeBand(w, height, (cy-at[1])/scale[1], (px(c.Y+c.H)-cy)/scale[1], &radii)
+		at[1] += shift * scale[1]
+		fy += shift * scale[1]
+	}
+	w.pageAt, w.pageScale = at, scale
+	// The page draws from its visual's origin.
+	place(w.webVis, at[0]-cx, at[1]-cy, scale[0], scale[1])
 	if w.foreign && scale[0] > 0 && scale[1] > 0 {
 		var rx, ry [4]float32
 		for i, r := range radii {
@@ -464,6 +474,36 @@ func (w *window) placeEmbedded() {
 		putBounds(w.controller, rect{int32(fx), int32(fy), int32(fx + width), int32(fy + height)})
 	}
 	w.putIsVisible()
+}
+
+// syncEmbeddedShown hides the web views of a host minimized, and shows
+// them again once it is restored, the keyboard back in the one that had
+// it.
+func (w *window) syncEmbeddedShown() {
+	for _, v := range w.webViews {
+		if v.controller == 0 || v.closed {
+			continue
+		}
+		if !w.seen() {
+			v.refocus = v.focused
+		}
+		v.putIsVisible()
+		if w.seen() && v.refocus {
+			v.refocus = false
+			if w.IsFocused() {
+				v.focusWebView()
+			}
+		}
+	}
+}
+
+// ContentSize returns the size in pixels of the app's content it shows
+// when that is a swap chain, or 0, 0 (platform.ContentSizeWebView).
+func (w *window) ContentSize() (int32, int32) {
+	if !w.foreign {
+		return 0, 0
+	}
+	return w.contentSize()
 }
 
 // contentSize returns the pixel size of the content (an IDXGISwapChain1) shown
@@ -549,7 +589,7 @@ func (s *surface) forwardMouse(m uint32, wp, lp uintptr) bool {
 			procTrackMouseEvent.Call(uintptr(unsafe.Pointer(&tme)))
 			s.tracking = true
 		}
-		s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: x, Y: y, Mods: mods()})
+		s.mouseMoved(lp)
 	case wmLButtonDown, wmLButtonDblClk, wmRButtonDown, wmRButtonDblClk, wmMButtonDown, wmMButtonDblClk, wmXButtonDown, wmXButtonDblClk:
 		if s.webCapture == nil {
 			s.webCapture = v

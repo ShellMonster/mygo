@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unsafe"
+
+	"github.com/egoist/mygo/ui/markdown/internal/tablehook"
 )
 
 // Extensions are the syntax a Document reads beyond CommonMark.
@@ -285,6 +287,9 @@ func (b *Block) Healed() bool { return b.healed }
 // Document is Markdown parsed, which takes text appended to it, or edits,
 // and parses only what they change.
 type Document struct {
+	// A retained table prefix from the last tail parse (block indices).
+	retainedTable, retainedTableEnd int
+
 	src string
 	// buf holds the source as text is appended: its bytes before the
 	// source's length never change, so that the source is a string over
@@ -312,8 +317,21 @@ type Document struct {
 	// while streaming lies past it.
 	cut int
 	// oldInl keeps the inlines of blocks parsed again as text is
-	// appended, to reuse.
-	oldInl []oldInline
+	// appended, to reuse; oldInlSegs holds their segs in one flat slice.
+	oldInl     []oldInline
+	oldInlSegs []seg
+	// rowCells is a scratch buffer reused by splitRowAppend.
+	rowCells [][2]int
+	// lastAlign caches the Align slice of a truncated Table so repeated
+	// streaming reparses of the same table reuse it without reallocating.
+	lastAlign []Align
+	// inlSlab carves small, finalized Inline slices in chunks so
+	// documents with thousands of cells or short blocks avoid one heap
+	// allocation per block.
+	inlSlab []Inline
+	// healedInl holds the ephemeral inlines of the single streaming tail
+	// block so repeated streaming updates reuse its backing array.
+	healedInl []Inline
 	// healedAt is the block whose inlines were parsed healed, or -1.
 	healedAt int
 	// revs counts the inlines parsed, to give each a Revision of its own.
@@ -326,6 +344,11 @@ type Document struct {
 	steps int
 	// marks is the buffer of the last sourceMap.
 	marks []int
+	// editTail, editSegs and editDefs are scratch buffers reused by edit so
+	// repeated edits do not reallocate tail copies on every keystroke.
+	editTail []Block
+	editSegs []seg
+	editDefs []definition
 	// fmScanned is, while the source opens with a fence that no line
 	// closes (see ExtFrontmatter), the offset of the first line not yet
 	// searched for the closing fence, so that appended text is searched
@@ -337,13 +360,13 @@ type Document struct {
 }
 
 type oldInline struct {
-	at     int // the offset of the block's content
-	rev    uint32
-	text   string
-	segs   []seg // its lines, as offsets move with them
-	inl    []Inline
-	labels []string
-	healed bool
+	at         int // the offset of the block's content
+	rev        uint32
+	text       string
+	segA, segB int32 // its lines in Document.oldInlSegs, as offsets move with them
+	inl        []Inline
+	labels     []string
+	healed     bool
 }
 
 // definition is a link reference definition of a label.
@@ -404,6 +427,20 @@ func (d *Document) Footnote(label string) (int, bool) {
 	return i, ok
 }
 
+func init() {
+	tablehook.RetainedRows = func(doc any, i int) int { return doc.(*Document).retainedTableRows(i) }
+}
+
+// retainedTableRows returns the prefix of rows of table i preserved by
+// the most recent tail parse. A retained row's block indices, source
+// and inlines are unchanged. It returns zero for other tables or parses.
+func (d *Document) retainedTableRows(i int) int {
+	if i <= 0 || i != d.retainedTable {
+		return 0
+	}
+	return (d.retainedTableEnd - (i + 1)) / (1 + len(d.blocks[i].Align))
+}
+
 // Extensions returns what the document reads beyond CommonMark.
 func (d *Document) Extensions() Extensions { return d.ext }
 
@@ -447,6 +484,12 @@ func (d *Document) SetStreaming(on bool) {
 		return
 	}
 	d.streaming = on
+	if !on {
+		d.healedInl = nil
+	}
+	if !on && d.finishTable() {
+		return
+	}
 	d.parseTail()
 }
 
@@ -496,14 +539,39 @@ func (d *Document) Append(text string) {
 	d.parseTail()
 }
 
-// reserve makes room for the blocks of text, a large part of a document
-// parsed at once.
+// reserve makes room for the blocks and segs of text, a large part of a
+// document parsed at once.
 func (d *Document) reserve(text string) {
 	if len(text) < 4096 {
 		return
 	}
 	n := strings.Count(text, "\n")
-	d.blocks = slices.Grow(d.blocks, n+n/4+8)
+	extra := 0
+	if d.ext&ExtTables != 0 && n > 0 {
+		if pipes := strings.Count(text, "|"); pipes > n {
+			extra = min(pipes, n*16)
+		}
+	}
+	d.blocks = slices.Grow(d.blocks, n+n/4+8+extra)
+	if extra > 0 {
+		d.segs = slices.Grow(d.segs, n+extra)
+	}
+}
+
+const (
+	inlSlabSize = 128
+	inlSlabMax  = 32
+)
+
+// allocInlines carves an independent length-n slice from the current
+// inline slab, allocating a new slab when the current one cannot hold n.
+func (d *Document) allocInlines(n int) []Inline {
+	if cap(d.inlSlab)-len(d.inlSlab) < n {
+		d.inlSlab = make([]Inline, 0, inlSlabSize)
+	}
+	a := len(d.inlSlab)
+	d.inlSlab = d.inlSlab[:a+n]
+	return d.inlSlab[a : a+n : a+n]
 }
 
 // Edit replaces the source's bytes [from, to) with text. Parsing restarts

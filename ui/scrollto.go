@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/egoist/mygo/internal/reactive"
 	"github.com/egoist/mygo/internal/scene"
 	"github.com/egoist/mygo/style"
 )
@@ -13,13 +14,19 @@ import (
 // scroll on its way. While the desktop asks for less motion, it scrolls
 // at once.
 //
+// A TextArea scrolls its text so, in the DIPs TrackLines reports, as the
+// web's textarea.scrollTo does: the caret and the selection stay where
+// they are, and the next paint clamps (x, y) to the text, laying out only
+// the lines that come into view. Typing or moving the caret then brings
+// it into view as usual. It scrolls sideways only with NoWrap.
+//
 //	view.ScrollTo(0, 0, ui.Smooth) // back to the top
 func (el Element) ScrollTo(x, y float32, a ...Animation) {
 	id := el.node()
 	if id == 0 {
 		return
 	}
-	el.c.e.scrollTo(id, x, y, a)
+	el.c.e.scrollToAt(id, x, y, a)
 }
 
 // ScrollIntoViewOptions say how ScrollIntoView scrolls.
@@ -44,7 +51,8 @@ type ScrollIntoViewOptions struct {
 // (ScrollSnap) lines up the place of the element, or of the element
 // around it that marks one, in place of o.Align. An element not laid out
 // yet, as one just made, scrolls into view once the next frame lays it
-// out.
+// out, as does one asked in an effect or a Watch: where it goes may
+// change with the other effects of the same write.
 func (el Element) ScrollIntoView(o ScrollIntoViewOptions) {
 	id := el.node()
 	if id == 0 {
@@ -57,7 +65,9 @@ func (el Element) ScrollIntoView(o ScrollIntoViewOptions) {
 	if e.n(e.root).dirty&(dirtyLayout|dirtyLayout<<16) == 0 && len(e.tightDirty) == 0 {
 		e.realizeAncestors(id)
 	}
-	if e.n(id).dirty&dirtyLayout != 0 || e.n(e.root).dirty&(dirtyLayout|dirtyLayout<<16) != 0 || len(e.tightDirty) > 0 {
+	// In a flush, the effects still to run, as a Show above the element
+	// that the same write grows, have not changed the tree yet.
+	if e.n(id).dirty&dirtyLayout != 0 || e.n(e.root).dirty&(dirtyLayout|dirtyLayout<<16) != 0 || len(e.tightDirty) > 0 || reactive.Flushing() {
 		// Where it goes is not known yet: once the frame laid it out.
 		e.beforeLayout = append(e.beforeLayout, func() {
 			if el.node() != 0 {
@@ -233,6 +243,21 @@ func (e *engine) scrollTo(id nodeID, x, y float32, a []Animation) {
 	e.startMoving(id, m)
 }
 
+// scrollToAt scrolls id to (x, y) as the app asked, as scrollTo does,
+// but a virtual list at once goes to y as the heights known put it,
+// rather than stepping there from the rows it shows: the rows it would
+// pass, measured on the way, would take up the step short of y.
+func (e *engine) scrollToAt(id nodeID, x, y float32, a []Animation) {
+	xe := e.x(id)
+	if j, ok := xe.virt.(interface{ jumpTo(y float64) }); ok && virtualList(xe) != nil && (len(a) == 0 || e.reduceMotion || e.instant) {
+		e.stopWheel(id)
+		e.stopScroll(id)
+		j.jumpTo(float64(y))
+		return
+	}
+	e.scrollTo(id, x, y, a)
+}
+
 // virtualList returns the virtual list (List, GridView) xe is, whose
 // rows scroll by its wheel rather than by the node's offset: nil for
 // other containers, a Placer's included.
@@ -249,6 +274,9 @@ func virtualList(xe *nodeExt) virtualLayout {
 // scrollOffset returns how far xe scrolls its content: a virtual list's
 // rows as far down as its view shows them.
 func (e *engine) scrollOffset(xe *nodeExt) (x, y float32) {
+	if o, ok := xe.widget.(ownScroller); ok {
+		return o.ownScroll()
+	}
 	if v := virtualList(xe); v != nil {
 		off, _, _ := v.bar()
 		return 0, float32(off)
@@ -256,9 +284,21 @@ func (e *engine) scrollOffset(xe *nodeExt) (x, y float32) {
 	return xe.scrollX, xe.scrollY
 }
 
+// ownScroller is a widget that scrolls what it shows itself, as a text
+// area its text (textEdit), which ScrollTo scrolls through it.
+type ownScroller interface {
+	ownScroll() (x, y float32)
+	ownScrollTo(x, y float32)
+}
+
 // scrollStep scrolls id by (dx, dy) on the way of a ScrollTo: a virtual
 // list by its wheel, down only.
 func (e *engine) scrollStep(id nodeID, xe *nodeExt, dx, dy float32) {
+	if o, ok := xe.widget.(ownScroller); ok {
+		x, y := o.ownScroll()
+		o.ownScrollTo(x+dx, y+dy)
+		return
+	}
 	if virtualList(xe) != nil {
 		if g, ok := xe.virt.(interface{ scrollFor(dy float32) }); ok && dy != 0 {
 			g.scrollFor(dy)
@@ -268,8 +308,18 @@ func (e *engine) scrollStep(id nodeID, xe *nodeExt, dx, dy float32) {
 	e.scrollBy(id, dx, dy)
 }
 
-// stopScroll stops a scroll of id on its way, as the wheel takes over.
+// cancelQueuedScroll lets input take over without interrupting a snap
+// glide that the next notch builds on.
+func (e *engine) cancelQueuedScroll(id nodeID) {
+	if !e.inFrame && e.tracks != nil && id != 0 {
+		e.tracks.cancelAnimation(id)
+	}
+}
+
+// stopScroll lets input take over from both an active scroll and an
+// animated ScrollTo waiting for the next layout.
 func (e *engine) stopScroll(id nodeID) {
+	e.cancelQueuedScroll(id)
 	if e.n(id).flags&flagMoving == 0 {
 		return
 	}

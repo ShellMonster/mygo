@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/internal/text"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -343,6 +344,9 @@ func TestScrollXAndSetScrollX(t *testing.T) {
 	if got := st.ScrollX(); got != 0 {
 		t.Fatalf("initial ScrollX = %v, want 0", got)
 	}
+	if got := st.MaxScrollX(); got != maxX {
+		t.Fatalf("MaxScrollX = %v, want %v", got, maxX)
+	}
 
 	st.SetScrollX(120)
 	tt.Frame()
@@ -576,5 +580,80 @@ func TestShiftWheelPassesOnWhenWrapped(t *testing.T) {
 	tt.Frame()
 	if x := st.ed.root.Bounds().X; st.ed.scrollY != 0 || x == before {
 		t.Errorf("Shift and the wheel scrolled the editor to %v and its container by %v, want 0 and more", st.ed.scrollY, before-x)
+	}
+}
+
+// MaxScrollX is 0 for lines that fit, for lines that wrap, and before
+// the editor is laid out.
+func TestMaxScrollXFitsAndWraps(t *testing.T) {
+	if got := (&State{Buffer: NewBuffer(strings.Repeat("x", 500))}).MaxScrollX(); got != 0 {
+		t.Fatalf("before a frame, MaxScrollX = %v, want 0", got)
+	}
+	if st, _ := newScrollTest("short"); st.MaxScrollX() != 0 {
+		t.Fatalf("a short line: MaxScrollX = %v, want 0", st.MaxScrollX())
+	}
+	st, tt := newScrollTest(strings.Repeat("x ", 500))
+	if st.MaxScrollX() <= 0 {
+		t.Fatalf("setup: a long line's MaxScrollX = %v", st.MaxScrollX())
+	}
+	st.SoftWrap = true
+	tt.Frame()
+	if got := st.MaxScrollX(); got != 0 {
+		t.Fatalf("wrapped: MaxScrollX = %v, want 0", got)
+	}
+}
+
+// Carets out of view still measure their lines. A long line's last piece
+// may shape wider than the advances that laid it out; a shaped line's
+// layout must also stay in the shape cache for the next frame.
+func TestHorizontalScrollMeasuresOffscreenCarets(t *testing.T) {
+	const tail = "独特的HanLatin宽度"
+	long := strings.Repeat("x", pieceBytes) + tail
+	st, _ := newScrollTest(strings.Repeat("ordinary\n", 180) + long + "\nuniquely shaped ASCII caret")
+	ed := &st.ed
+	v := &ed.view
+	if ed.shown[1] >= 180 {
+		t.Fatal("setup: the long line is in view")
+	}
+	l := v.line(180)
+	p := &l.rows[0].pieces[len(l.rows[0].pieces)-1]
+	if p.l != nil || l.disp[p.from:p.to] != tail {
+		t.Fatal("setup: expected an unshaped final piece")
+	}
+	width, scroll := l.width, st.MaxScrollX()
+	warm := v.line(181).rows[0].pieces[0].l
+	if warm == nil {
+		t.Fatal("setup: expected a shaped ASCII line")
+	}
+	// Simulate the extra Han/Latin spacing of a text engine.
+	useShaper(t, func(sys *text.System, params text.Params) *text.Layout {
+		lay := sys.Shape(params)
+		if params.Text == tail {
+			out := *lay
+			out.Width += 2000
+			return &out
+		}
+		return lay
+	})
+	var sels []Selection
+	for n := 1; n <= maxScrollbarCarets; n++ {
+		off := v.text.LineStart(n)
+		sels = append(sels, Selection{off, off})
+	}
+	for _, n := range []int{180, 181} {
+		off := v.text.LineEnd(n)
+		sels = append(sels, Selection{off, off})
+	}
+	// The primary caret remains visible.
+	st.SetSelections(append(sels, Selection{})...)
+	ed.caretsOn = true
+	v.shaped.endFrame()
+	v.shaped.endFrame()
+	ed.overlayKey()
+	if p.l == nil || l.width <= width || st.MaxScrollX() <= scroll {
+		t.Fatalf("offscreen line width %v → %v, scroll limit %v → %v", width, l.width, scroll, st.MaxScrollX())
+	}
+	if v.shaped.cur[shapeKey{warm.Params.Text, warm.Params.Spans}] != warm {
+		t.Fatal("offscreen ASCII caret did not retain its shape")
 	}
 }

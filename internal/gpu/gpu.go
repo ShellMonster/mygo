@@ -180,8 +180,9 @@ const (
 	// ClassFill is the other fills (gradients, stripes, borders, dashes), not
 	// transformed.
 	ClassFill
-	// ClassShadow is shadows, ClassGlyph mask glyphs, ClassSubpixel
-	// subpixel glyphs and ClassImage images and color glyphs, not transformed.
+	// ClassShadow is shadows, ClassGlyph solid mask glyphs, ClassSubpixel
+	// solid subpixel glyphs and ClassImage images and color glyphs, not
+	// transformed.
 	ClassShadow
 	ClassGlyph
 	ClassSubpixel
@@ -214,12 +215,18 @@ func classOf(in *Instance) (Class, bool) {
 	case 1:
 		return ClassShadow, continuous || neg(in.Radii) || neg(in.Inner)
 	case 2:
+		if in.Params[2] > 0.5 {
+			return ClassGeneral, false
+		}
 		return ClassGlyph, continuous
 	case 3:
 		return ClassImage, continuous
 	case 4:
 		return ClassImage, continuous || neg(in.Radii)
 	case 5:
+		if in.Params[2] > 0.5 {
+			return ClassGeneral, false
+		}
 		return ClassSubpixel, continuous
 	}
 	return ClassGeneral, false
@@ -336,7 +343,9 @@ type Builder struct {
 	corners      scene.ClipCorners
 	pushes       []int
 	clipShapes   []scene.ClipShape
+	maskShapes   []scene.ClipShape
 	maskSlots    []clipMaskSlot
+	sharedMasks  bool
 	maskUsed     int
 	frame        uint64
 	imageTexture func(*scene.Image) uintptr
@@ -452,6 +461,10 @@ type clip struct {
 	// maskArea are the frame pixels the clip's mask covers, with
 	// maskTexture.
 	maskArea image.Rectangle
+	// A rectangular axial gradient may use a one-dimensional texture.
+	gradientTexture uintptr
+	gradientArea    [4]float32
+	gradientTried   bool
 	// scaled and scaledRect are the transform and rectangle a clip was
 	// pushed with when its shape folds a scale into its rectangle
 	// (scene.MovedClipOp): drawing under the same transform shares them.
@@ -501,7 +514,9 @@ func (b *Builder) Build(s *scene.Scene, image func(*scene.Image) uintptr) *scene
 	b.markEnclosing(s)
 	b.imageTexture = image
 	b.maskUsed = 0
-	b.frame++
+	if !b.sharedMasks {
+		b.frame++
+	}
 	b.clipShapes = b.clipShapes[:0]
 	b.startReplay(s)
 	b.Replayed = 0
@@ -636,18 +651,19 @@ func (b *Builder) Build(s *scene.Scene, image func(*scene.Image) uintptr) *scene
 			prepared, plainOK := false, false
 			for gi := op.Start; gi < op.End; gi++ {
 				g := &s.Glyphs[gi]
-				a, kind, contrast := s.MaskAtlas, float32(2), s.Text.Contrast
+				text := s.Text.Of(g)
+				a, kind, contrast := s.MaskAtlas, float32(2), text.Contrast
 				switch {
 				case g.Colored:
 					a, kind = s.ColorAtlas, 3
 				case g.Subpixel:
-					a, kind, contrast = s.ColorAtlas, 5, s.Text.SubpixelContrast
+					a, kind, contrast = s.ColorAtlas, 5, text.SubpixelContrast
 				}
 				if a == nil {
 					continue
 				}
 				boost := float32(0)
-				if g.Thin {
+				if g.Thin && !g.Shape {
 					boost = scene.ThinBoost
 				}
 				aw, ah := float32(a.W), float32(a.H)
@@ -744,7 +760,9 @@ func (b *Builder) Build(s *scene.Scene, image func(*scene.Image) uintptr) *scene
 	b.OpStart = append(b.OpStart, int32(len(b.Instances)))
 	b.endReplay()
 	b.joinLast()
-	b.dropIdleMasks(idleMaskBytes)
+	if !b.sharedMasks {
+		b.dropIdleMasks(idleMaskBytes)
+	}
 	b.imageTexture = nil
 	return s
 }
@@ -754,7 +772,7 @@ func (b *Builder) Build(s *scene.Scene, image func(*scene.Image) uintptr) *scene
 func (b *Builder) glyphInstance(in *Instance, s *scene.Scene, op *scene.Op, g *scene.Glyph, kind, contrast, boost, aw, ah float32, grad bool, c1, c2 [4]float32) {
 	*in = Instance{
 		Rect:   [4]float32{float32(math.Round(float64(g.X))), float32(math.Round(float64(g.Y))), float32(g.UW), float32(g.VH)},
-		Radii:  s.Text.GammaRatios,
+		Radii:  s.Text.Of(g).GammaRatios,
 		Inner:  [4]float32{contrast, boost},
 		UV:     [4]float32{float32(g.U) / aw, float32(g.V) / ah, float32(g.U+g.UW) / aw, float32(g.V+g.VH) / ah},
 		Color:  straight(g.Color),
@@ -910,6 +928,22 @@ func (b *Builder) markEnclosing(s *scene.Scene) {
 // Release frees the retained clipping resources and instance buffers.
 func (b *Builder) Release() { *b = Builder{} }
 
+// ShareMasks borrows from's clip mask cache for an offscreen Build pass on the
+// same frame so canvas layers reuse clip masks already rasterized by the main
+// scene (and vice versa). Call ReturnMasks after Build completes.
+func (b *Builder) ShareMasks(from *Builder) {
+	b.maskSlots = from.maskSlots
+	b.frame = from.frame + 1
+	b.sharedMasks = true
+}
+
+// ReturnMasks returns the borrowed clip mask cache to to after Build.
+func (b *Builder) ReturnMasks(to *Builder) {
+	to.maskSlots = b.maskSlots
+	b.maskSlots = nil
+	b.sharedMasks = false
+}
+
 // add appends an instance within the current clip, starting a batch when
 // the scissor rectangle or the image changes, or after an effect's.
 func (b *Builder) add(in Instance, image uintptr, m scene.Affine) {
@@ -944,7 +978,8 @@ func (b *Builder) batchRun(start, count int, image uintptr, sc Scissor, class Cl
 	n := len(b.Batches)
 	same := n > 0 && b.Batches[n-1].Scissor == sc && b.Batches[n-1].Effect == nil && !b.Batches[n-1].Hole &&
 		b.Batches[n-1].Opaque == b.opaque && b.Batches[n-1].ClipMask == b.preparedMask && b.Batches[n-1].Class == class &&
-		!(image != 0 && b.Batches[n-1].Image != 0 && b.Batches[n-1].Image != image)
+		!(image != 0 && b.Batches[n-1].Image != 0 && b.Batches[n-1].Image != image) &&
+		!(class == ClassGeneral && b.Classes && !b.NoClasses && (image != 0) != (b.Batches[n-1].Image != 0))
 	if same {
 		// Instances with and without continuous corners share a batch, with the
 		// code of those that need more.
@@ -1130,15 +1165,14 @@ const shareMax = shadowSplitMin
 // shade the fragments of the quad beyond the clip's too, at no coverage:
 // only where they are few (shareMax), as a label's within its row, not a
 // list's content scrolled in its viewport.
+//
+// Whatever the clips, an instance not transformed whose quad lies within
+// sc has nothing of it cut by sc either (#4134): a row's label within the
+// row, which a scrolled list's viewport cuts, so that its clip reaches out
+// of the scissor rectangle the viewport gives it.
 func (b *Builder) sharedScissor(in *Instance, m scene.Affine, sc Scissor) Scissor {
 	frame := b.stack[0].scissor
-	if sc == frame || b.split || b.NoShareClips || b.preparedMask != 0 || in.Transform1[3] == 1 || in.Transform1[3] == 2 ||
-		continuous(in.ClipRadii) {
-		return sc
-	}
-	c := in.Clip
-	if c[2] <= 0 || c[3] <= 0 || float64(c[0]) < float64(sc.Left) || float64(c[1]) < float64(sc.Top) ||
-		float64(c[0])+float64(c[2]) > float64(sc.Right) || float64(c[1])+float64(c[3]) > float64(sc.Bottom) {
+	if sc == frame || b.split || b.NoShareClips || b.preparedMask != 0 || in.Transform1[3] == 1 || in.Transform1[3] == 2 {
 		return sc
 	}
 	// The pixels of the quad, as the vertex shader grows it, and those a
@@ -1155,6 +1189,17 @@ func (b *Builder) sharedScissor(in *Instance, m scene.Affine, sc Scissor) Scisso
 	}
 	quad := Scissor{int32(math.Floor(float64(max(r.X, -1e6)))), int32(math.Floor(float64(max(r.Y, -1e6)))),
 		int32(math.Ceil(float64(min(r.X+r.W, 1e6)))), int32(math.Ceil(float64(min(r.Y+r.H, 1e6))))}.intersect(frame)
+	if !m.Set && quad.intersect(sc) == quad {
+		return frame
+	}
+	if continuous(in.ClipRadii) {
+		return sc
+	}
+	c := in.Clip
+	if c[2] <= 0 || c[3] <= 0 || float64(c[0]) < float64(sc.Left) || float64(c[1]) < float64(sc.Top) ||
+		float64(c[0])+float64(c[2]) > float64(sc.Right) || float64(c[1])+float64(c[3]) > float64(sc.Bottom) {
+		return sc
+	}
 	if quad.area()-quad.intersect(sc).area() > shareMax {
 		return sc
 	}
@@ -1335,14 +1380,15 @@ func (b *Builder) addMaskedEffect(s *scene.Scene, op *scene.Op, fx *scene.Effect
 		if g.Colored || g.Subpixel {
 			continue
 		}
+		text := s.Text.Of(g)
 		boost := float32(0)
-		if g.Thin {
+		if g.Thin && !g.Shape {
 			boost = scene.ThinBoost
 		}
 		in := Instance{
 			Rect:   [4]float32{float32(math.Round(float64(g.X))), float32(math.Round(float64(g.Y))), float32(g.UW), float32(g.VH)},
-			Radii:  s.Text.GammaRatios,
-			Inner:  [4]float32{s.Text.Contrast, boost},
+			Radii:  text.GammaRatios,
+			Inner:  [4]float32{text.Contrast, boost},
 			UV:     [4]float32{float32(g.U) / aw, float32(g.V) / ah, float32(g.U+g.UW) / aw, float32(g.V+g.VH) / ah},
 			Grad:   [4]float32{fx.Origin[0], fx.Origin[1], 1, 0},
 			Params: [4]float32{6, 1, 0, opacity(op.Opacity)},

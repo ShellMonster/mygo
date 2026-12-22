@@ -47,6 +47,20 @@ func (e *engine) inkOf(id nodeID) (Rect, bool) {
 	return r, r != unbounded
 }
 
+// unmarkPaint clears id's marks to paint again, and lets go of its ink
+// unless this paint found it: it is from before what marked id.
+func (e *engine) unmarkPaint(id nodeID) {
+	const marks = dirtyPaint | dirtyRedraw | dirtyPaint<<16
+	n := e.n(id)
+	if n.dirty&marks == 0 {
+		return
+	}
+	n.dirty &^= marks
+	if c := &e.inks[id]; c.paint != uint32(e.paints) {
+		c.ok = false
+	}
+}
+
 // ink works out the ink of id (inkOf), and whether it holds until id is
 // marked to paint again: not while what it paints is unknown.
 func (e *engine) ink(id nodeID) (Rect, bool) {
@@ -67,6 +81,10 @@ func (e *engine) ink(id nodeID) (Rect, bool) {
 		if xe := e.ext[id]; xe != nil && xe.fx != nil && layerReach != nil {
 			fm, fb := layerReach(xe.fx)
 			reach, blur = max(reach, fm), max(blur, fb)
+		}
+		if runsBlur != nil && n.kind == kindText {
+			// Its blurred runs' (richtext_blur.go).
+			blur = max(blur, runsBlur(e, id))
 		}
 		m := reach + 3*blur + 4 // and the theme's focus ring
 		if e.focused == id {

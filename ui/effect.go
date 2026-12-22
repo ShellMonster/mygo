@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/internal/gpu"
 	"github.com/egoist/mygo/internal/raster"
 	"github.com/egoist/mygo/internal/scene"
-	"github.com/egoist/mygo/internal/text"
 	"github.com/egoist/mygo/style"
 )
 
@@ -282,8 +281,14 @@ func (p *Painter) ShaderFill(fx *scene.Effect, box Rect, in ShaderInput, fn func
 
 // ShapeText lays out s in style st, wrapped at width (0 for none), for
 // Painter.Text, as Context.ShapeText does.
-func (p *Painter) ShapeText(s string, st style.Attr, width float32) *text.Layout {
+func (p *Painter) ShapeText(s string, st style.Attr, width float32) *TextLayout {
 	return p.e.ctx.ShapeText(s, st, width)
+}
+
+// ShapeRichText lays spans out as Context.ShapeRichText does, in the
+// painter's text system: the window's, or that of RenderDraw.
+func (p *Painter) ShapeRichText(spans []Span, st style.Attr, width float32) *TextLayout {
+	return p.e.ctx.ShapeRichText(spans, st, width)
 }
 
 // ElementEffect draws an element in place of the element as it is, from
@@ -307,9 +312,13 @@ type effectState struct {
 	img *scene.Image
 	bmp *Bitmap
 	// cache keeps the layer as long as what it holds paints the same;
+	// slide keeps it while a router slide translates the page, and freeze
+	// skips child repaints of an outgoing inert page while it slides away;
 	// blur blurs it by so many DIPs.
-	cache bool
-	blur  float32
+	cache  bool
+	slide  bool
+	freeze bool
+	blur   float32
 	// group says it fades as a group (s.Opacity, group.go), drawn
 	// at the element's opacity.
 	group bool
@@ -326,6 +335,7 @@ type effectState struct {
 	ring   bool
 	theme  *Theme
 	drawn  bool
+	stale  bool // content changed in a frame that did not draw the layer
 	// atlases are the generations of the glyph atlases its glyphs are
 	// in: atlases that made room since moved them, or left them out.
 	atlases [2]uint64
@@ -391,10 +401,20 @@ func (el Element) Effect(fx ElementEffect) Element {
 // them (Overflow), in pixels of the scale it shows at: posed larger or
 // smaller, it renders at that size, as text does, while its pose rests,
 // and in steps of about 9% while an animation scales it. As in an
-// effect's layer, its text is smoothed in
-// grayscale where no opaque background is under it, web views inside it
-// do not show, and a subtree larger than 8192 pixels across paints as it
-// is. Hit testing, focus and accessibility do not change: only what shows.
+// effect's layer, web views inside it do not show, and a subtree larger
+// than 8192 pixels across paints as it is. Hit testing, focus and
+// accessibility do not change: only what shows.
+//
+// Its text keeps its subpixels (ClearType on Windows) only where an
+// opaque background painted in the bitmap lies under it, the element's
+// own (s.Background) or a child's, as Chromium's layers keep LCD text
+// only over what they paint opaque themselves: a pixel of the bitmap holds
+// one coverage, not the three of subpixels, and what lies under the
+// element in the window is not in it. Elsewhere its text is smoothed in
+// grayscale. An element cached over an opaque background keeps its
+// text's subpixels with that background as its own:
+//
+//	ui.Box().Style(s.Background(s.RGB(255, 255, 255))).Children(chartBase).Cache()
 func (el Element) Cache() Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
@@ -415,9 +435,25 @@ func (el Element) Cache() Element {
 // accessibility do not change: only what shows.
 //
 //	ui.Box().Style(card).Blur(func() float64 { return 8 * hidden.Get() })
+//
+// A run of a RichText (a Text, Textf or Link inside it) blurs its words
+// alone, where they are in the lines or where its Pose shows them, the
+// words beside them crisp and the lines laid out as they were: a title
+// whose letters come into focus one by one. Its words render into their
+// layer again each time the paragraph paints.
+//
+//	ui.RichText(func() {
+//		for i, r := range "Title" {
+//			ui.Text(string(r)).Blur(func() float64 { return 8 * (1 - shown(i)) })
+//		}
+//	})
 func (el Element) Blur[V FloatValue](sigma V) Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
+		run := e.n(id).kind == kindRun
+		if run {
+			blurRuns()
+		}
 		bindFloat(sigma, func(v float64) {
 			if el.node() == 0 {
 				return
@@ -425,10 +461,15 @@ func (el Element) Blur[V FloatValue](sigma V) Element {
 			st := e.layer(id)
 			if b := max(float32(v), 0); b != st.blur {
 				st.blur = b
-				// The blur alone, of what the layer holds.
+				// The blur alone, of what the layer holds; a run's
+				// paragraph paints its words again (richtext_blur.go).
 				e.mark(id, dirtyRedraw)
 			}
 		})
+		if run && e.inline != nil {
+			// Its paragraph paints it apart from the others.
+			e.inline.runChanged(id)
+		}
 	}
 	return el
 }
@@ -452,9 +493,41 @@ func (e *engine) layer(id nodeID) *effectState {
 	return st
 }
 
+// setSlideLayer keeps id in a temporary GPU layer while a router slide
+// translates it, dropping the layer when on is false. When freeze is true
+// (an outgoing inert page), child repaints do not re-render the snapshot
+// while the slide runs.
+func (e *engine) setSlideLayer(id nodeID, on, freeze bool) {
+	if id == 0 {
+		return
+	}
+	if on {
+		st := e.layer(id)
+		if !st.slide || st.freeze != freeze {
+			st.slide = true
+			st.freeze = freeze
+			st.apart = false
+			e.mark(id, dirtyPaint)
+		}
+		return
+	}
+	if x := e.ext[id]; x != nil {
+		if st, ok := x.fx.(*effectState); ok && st.slide {
+			st.slide, st.freeze, st.apart = false, false, false
+			e.dropLayer(id, st)
+			if x.fx == nil && st.img != nil {
+				// Its texture freed once frames stop drawing it, rather
+				// than once Go collects it, as each slide makes its own.
+				st.img.Transient = true
+			}
+			e.mark(id, dirtyPaint)
+		}
+	}
+}
+
 // dropLayer forgets id's layer once nothing asks for it.
 func (e *engine) dropLayer(id nodeID, st *effectState) {
-	if st.fx == nil && !st.cache && st.blur == 0 {
+	if st.fx == nil && !st.cache && !st.slide && st.blur == 0 {
 		e.x(id).fx = nil
 		if st.drawn {
 			// What is inside painted into the layer, whose scene its
@@ -478,7 +551,8 @@ func (p *Painter) copyLayer(st *effectState) *effectState {
 		c = &effectState{}
 		p.copies[st] = c
 	}
-	c.fx, c.cache, c.blur, c.group = st.fx, st.cache, st.blur, st.group
+	c.stale = c.stale || st.stale
+	c.fx, c.cache, c.slide, c.freeze, c.blur, c.group = st.fx, st.cache, st.slide, st.freeze, st.blur, st.group
 	return c
 }
 
@@ -496,7 +570,11 @@ func (p *Painter) paintLayer(id nodeID, st *effectState, x, y float32) (inLayer 
 			e.forgetPaint(id)
 		}
 	}()
-	if st.fx == nil && !st.cache && st.blur <= 0 && !st.group {
+	if st.fx == nil && !st.cache && !st.slide && st.blur <= 0 && !st.group {
+		return false
+	}
+	slideOnly := st.slide && st.fx == nil && !st.cache && st.blur <= 0 && !st.group
+	if slideOnly && st.apart {
 		return false
 	}
 	n := e.n(id)
@@ -541,8 +619,12 @@ func (p *Painter) paintLayer(id nodeID, st *effectState, x, y float32) (inLayer 
 	look.Pose, look.Transforms, look.Opacity, look.Blur = style.Transform{}, nil, style.Fraction{}, 0
 	ring := e.focused == id && e.focusVisible
 	atlases := [2]uint64{e.text.MaskAtlas.Generation(), e.text.ColorAtlas.Generation()}
-	if !st.drawn || st.atlases != atlases || st.bmp.w != w || st.bmp.h != h || st.x0 != fx || st.y0 != fy || st.scale != s ||
-		!st.look.equal(&look) || st.ring != ring || st.theme != e.theme || n.dirty&(dirtyPaint|dirtyPaint<<16) != 0 {
+	redraw := !st.drawn || st.atlases != atlases || st.bmp.w != w || st.bmp.h != h || st.x0 != fx || st.y0 != fy || st.scale != s ||
+		!st.look.equal(&look) || st.ring != ring || st.theme != e.theme
+	if !redraw && !st.freeze {
+		redraw = st.stale || n.dirty&(dirtyPaint|dirtyPaint<<16) != 0
+	}
+	if redraw {
 		switch img := st.img; {
 		case img == nil:
 			st.img = scene.NewCanvas(layerSide(w), layerSide(h))
@@ -559,7 +641,7 @@ func (p *Painter) paintLayer(id nodeID, st *effectState, x, y float32) (inLayer 
 		// frames that leave it as it is draw elsewhere; one an effect or
 		// a blur draws anew is freed
 		// once frames stop drawing it.
-		st.img.Transient = !st.cache && !st.group || p.copying
+		st.img.Transient = !st.cache && !st.slide && !st.group || p.copying
 		ls := st.img.Scene
 		ls.Reset(st.img.W, st.img.H, scene.Color{})
 		part := st.img.W != w || st.img.H != h
@@ -581,6 +663,16 @@ func (p *Painter) paintLayer(id nodeID, st *effectState, x, y float32) (inLayer 
 		} else {
 			content()
 		}
+		if slideOnly && hasLayerBlocker(ls) {
+			st.apart = true
+			p.flatten(id, st)
+			// What is inside painted into the layer just now, whose scene
+			// its ranges are of, though the layer never drew before: it
+			// paints anew in the window's.
+			e.forgetPaint(id)
+			return false
+		}
+		st.stale = false
 		st.img.Changed()
 		p.s.Canvases = append(p.s.Canvases, st.img)
 		st.x0, st.y0, st.scale, st.look, st.ring, st.theme, st.drawn = fx, fy, s, look, ring, e.theme, true
@@ -602,6 +694,17 @@ func (p *Painter) paintLayer(id nodeID, st *effectState, x, y float32) (inLayer 
 	}
 	p.add(op)
 	return true
+}
+
+// hasLayerBlocker reports whether s holds what no layer shows
+// (blocksLayer): a slide's layer then paints flat.
+func hasLayerBlocker(s *scene.Scene) bool {
+	for i := range s.Ops {
+		if blocksLayer(s, &s.Ops[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // layerDrawn reports whether fx, a node's nodeExt.fx, is a layer its
@@ -711,6 +814,10 @@ func (e *engine) reach(id nodeID, layer bool) float32 {
 			}
 			blur = max(blur, fx.blur)
 		}
+	}
+	if runsBlur != nil && e.n(id).kind == kindText {
+		// Its blurred runs' (richtext_blur.go).
+		blur = max(blur, runsBlur(e, id))
 	}
 	// A blur of sigma reaches three of it out, as its layer does.
 	return r + 3*blur

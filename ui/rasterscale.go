@@ -77,6 +77,19 @@ func transformScale(m scene.Affine, x, y float32) float32 {
 	return float32(k)
 }
 
+// poseScale is transformScale of the painter's transform m at (x, y)
+// without the stretches of content past its end it is inside
+// (Painter.stretch): one scrolled past its end stretches what is
+// rasterized already, rather than rasterizing it again at each step of
+// the stretch, while a zoom inside keeps its own scale.
+func (p *Painter) poseScale(m scene.Affine, x, y float32) float32 {
+	k := transformScale(m, x, y)
+	if p.stretch > 1 {
+		k /= p.stretch
+	}
+	return k
+}
+
 // scaleBucket returns the bucket of scale k: the step of scaleSteps an
 // octave at or just below it, within scaleSlack.
 func scaleBucket(k float32) float32 {
@@ -253,7 +266,7 @@ func (p *Painter) glyphSpaceAt(x, y, size float32) glyphSpace {
 	if !m.Set {
 		return gs
 	}
-	k := transformScale(m, x*p.scale, y*p.scale)
+	k := p.poseScale(m, x*p.scale, y*p.scale)
 	id := p.id
 	if unscaled(k) && (id == 0 || p.e.ext[id] == nil || p.e.ext[id].scales == nil) {
 		return gs // turned or moved, as ever: nothing to watch
@@ -347,7 +360,7 @@ func (p *Painter) layerScale(id nodeID, box Rect, side float32) (q float32, stil
 		return 1, false
 	}
 	s := p.scale
-	k := transformScale(m, (box.X+box.W/2)*s, (box.Y+box.H/2)*s)
+	k := p.poseScale(m, (box.X+box.W/2)*s, (box.Y+box.H/2)*s)
 	if unscaled(k) && (p.e.ext[id] == nil || p.e.ext[id].scales == nil) {
 		return 1, false
 	}

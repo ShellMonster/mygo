@@ -55,6 +55,8 @@ frame over a picture or a badge over an icon; `Draw` paints before them.
   `p.FillConicGradient(r, ui.ConicGradient{…}, radius)` fill with the
   other kinds, as an element's `Gradient` does (see
   [Styling](styling.md#gradients-shadows-and-corners)).
+  `p.FillRadialGradientRadii(r, g, radii)` gives each corner its own
+  radius, as `p.FillRadii` does.
 - `p.Border(r, c, width, radius)` draws an inside border, and
   `p.StrokeDashed(r, c, radius, width)` a dashed one, as a drop zone's.
 - `p.Shadow(r, radius, x, y, blur, spread, c)` casts a box shadow, and
@@ -190,6 +192,17 @@ ui.Box().Style(s.Width(200), s.Height(40)).Draw(func(p *ui.Painter, r ui.Rect) {
 })
 ```
 
+The layout is a `*ui.TextLayout`. Shaping is cached, so shaping in every
+`Draw` is cheap; a control that paints a lot of text, or reads its carets
+and lines between draws, can keep the layout in a field instead and shape
+it again only when its text, style or width changes:
+
+```go
+type gauge struct{ label *ui.TextLayout }
+
+func (g *gauge) setText(v string) { g.label = ui.ShapeText(v, s.FontWeight(s.Semibold), 0) }
+```
+
 `p.TextColored(layout, x, y, baseColor, colorAt)` overrides per-rune
 colors, and `p.Decorate(layout, x, y, from, to, color, underline, strike)`
 draws underlines and strikethroughs over a rune range.
@@ -222,9 +235,14 @@ glyph's `X` and paint with `p.Glyphs(glyphs, x, baselineY, color)`.
 `p.GlyphShadow(glyphs, x, baselineY, color, dx, dy, blur, shadow)`,
 painted before them, casts their shadow as `ui.TextShadow` casts text's;
 call it once per shadow, the last first, for several, as CSS's
-`text-shadow`.
-`font.Metrics()` returns `Ascent`, `Descent` and `LineGap`; `p.Scale()`
-returns device pixels per DIP. `ui.Shape` does not cache its output, so
+`text-shadow`. `p.GlyphStroke(glyphs, x, baselineY, color, width, stroke)`
+strokes their outlines as `ui.TextStroke` strokes text's: painted before
+them, half the stroke shows around them; after, it covers their edges
+too, as CSS's `-webkit-text-stroke`.
+`font.Metrics()` returns `Ascent`, `Descent` and `LineGap`, and
+`CapHeight` and `XHeight`, how high a capital H and an x reach above the
+baseline (estimated where the font doesn't say); `p.Scale()` returns
+device pixels per DIP. `ui.Shape` does not cache its output, so
 keep the slice when painting across frames.
 
 ## Images and icons
@@ -256,7 +274,23 @@ data and a `*ui.Bitmap` for the others. Once a bitmap has shown,
 `b.ReleasePixels()` drops its pixels in memory, which the GPU holds: the
 CPU renderer makes them again from what the bitmap was made of when it
 needs them. A bitmap made of an image the app no longer keeps, or changed
-by `Update`, keeps them.
+by `Update`, keeps them. `b.ReleasePixelsWith(restore)` drops them too,
+for a bitmap the app can make again itself (decoded with a decoder of its
+own, or by `DecodeBitmapScaled`): `restore` returns the picture upright,
+and one larger than the bitmap is shrunk to its size.
+
+```go
+thumb, _ := ui.DecodeBitmapScaled(data, 256)
+// once it has shown:
+thumb.ReleasePixelsWith(func() (image.Image, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	return img, err
+})
+```
 
 Frames of video in YUV, as decoders give them, show without a conversion
 on the CPU: `b.UpdateYUV(&ui.YUVImage{Format: ui.NV12, Width: w, Height: h,
@@ -344,7 +378,10 @@ Inside `Draw`:
   only what shows.
 - `p.Hovered()` and `p.Pressed()` report the pointer state of the element
   being painted and schedule a repaint automatically when those states
-  change, without any binding.
+  change, without any binding. `p.PressedAt()` also returns where the press
+  began in the element's local DIPs, including a press inside one of its
+  children, and `p.PressedBy()` reports whether a mouse, pen or finger is
+  pressing it. Both schedule a repaint as the press changes.
 - `p.Preferences()` reports `ReduceMotion`, `ReduceTransparency` and
   `HighContrast`, and `p.Theme()` is the theme the element paints in: a
   `ui.Themed`'s inside one.
