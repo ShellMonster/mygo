@@ -427,12 +427,12 @@ func (c *cmd) trayArgs() (map[string]any, []string, error) {
 		return params, pos, nil
 	}
 	first := pos[0]
-	if strings.HasPrefix(first, "id=") {
-		params["id"], pos = strings.TrimPrefix(first, "id="), pos[1:]
-	} else if strings.HasPrefix(first, "title=") {
-		params["title"], pos = strings.TrimPrefix(first, "title="), pos[1:]
-	} else if strings.HasPrefix(first, "tooltip=") {
-		params["tooltip"], pos = strings.TrimPrefix(first, "tooltip="), pos[1:]
+	if after, ok := strings.CutPrefix(first, "id="); ok {
+		params["id"], pos = after, pos[1:]
+	} else if after, ok := strings.CutPrefix(first, "title="); ok {
+		params["title"], pos = after, pos[1:]
+	} else if after, ok := strings.CutPrefix(first, "tooltip="); ok {
+		params["tooltip"], pos = after, pos[1:]
 	} else {
 		indexText := strings.TrimPrefix(first, "t")
 		if index, err := strconv.Atoi(indexText); err == nil && index >= 0 {
